@@ -28,14 +28,15 @@ In scope: the contracts in this repository (`BlazePhoenixStaking`,
 itself, RPC providers, and front-ends — but a vulnerability in how *this
 contract* consumes them is in scope.
 
-**The staking engine is no longer in scope of the bug bounty campaign.** The
-campaign closes on 4 December 2026, 23:59 UTC, and until then covers the SDK, the
-MCP server and agent surfaces, the Hermes plugin and the public API (see
+**The staking phase of the bug bounty programme has concluded.** The programme
+now focuses on the developer surfaces (the SDK, the MCP server and agent
+surfaces, the Hermes plugin and the public API) through the close on 4 December
+2026, 23:59 UTC (see
 [Blaze-Phoenix-Dex `SECURITY.md`](https://github.com/blazephoenixxyz-crypto/Blaze-Phoenix-Dex/blob/main/SECURITY.md)).
 Reports on this repository submitted before the campaign page announced this
-change are still assessed under the published method. Later reports are welcome
-as responsible disclosure, without an award. Safe harbour covers good-faith
-research on these contracts carried out up to the close.
+focus are assessed under the published method; later ones are welcome as
+responsible disclosure, outside the award table. Safe harbour covers good-faith
+research on these contracts through the close.
 
 Behaviour that is by design, accepted limits and further out-of-scope classes are
 listed in [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md).
