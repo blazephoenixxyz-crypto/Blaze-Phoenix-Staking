@@ -2114,6 +2114,22 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        amount_ = _min(amount_, _sub0(protocolReserve, _unattributedInterest()));\n",
       new="        amount_ = _min(amount_, _sub0(protocolReserve, _unattributedInterest() / 2)); // MUTANT\n",
       teste="test_SWEEP_reserveThatCoversTheClaimsStaysInThePot"),
+ # ── a weight that crosses MIN_EMISSION_WEIGHT inside the programme (test/fix1130) ───────────
+ dict(nome="withdraw: the emission window is not closed before the stake leaves (the residue prices the window it did not earn)",
+      f=F,
+      old="        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // A full-value exit out of a pot that cannot cover every claim is first-come-first-served:\n",
+      new="        // MUTANT\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // A full-value exit out of a pot that cannot cover every claim is first-come-first-served:\n",
+      teste="test_WithdrawDownToOneWeiBelowTheMark_TheRestIsThrottled"),
+ dict(nome="borrow: the emission window is not closed before the debt lowers the weight",
+      f=F,
+      old="        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending out of a short pot pays the borrower at par and shrinks everyone else's share.\n",
+      new="        // MUTANT\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending out of a short pot pays the borrower at par and shrinks everyone else's share.\n",
+      teste="test_BorrowTakingTheWeightOneWeiBelowTheMark_TheWindowBeforeIsPaidInFull"),
+ dict(nome="repay: the emission window is not closed before the repayment lifts the weight",
+      f=F,
+      old="        _updateGlobal();\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
+      new="        // MUTANT\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
+      teste="test_RepayBringingTheWeightBack_TheWindowBeforeIsStillPaidAsDust"),
 ]# (source file under out/, contract): a mutant in script/ moves Deploy, not the staking contract
 CONTRACTS = (("BlazePhoenixStaking.sol", "BlazePhoenixStaking"), ("Deploy.s.sol", "Deploy"))
 
