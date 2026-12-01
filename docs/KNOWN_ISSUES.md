@@ -205,6 +205,14 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   `test/hardening/UnbookedLossReadIsALowerBound.t.sol` (the read deficit is bounded by the real one;
   `test_OWEDREAD_documents_anUnbookedLossReadsSolventUntilTheSweepBooksIt`: the loss reads solvent
   until the sweep a pure staker's own claim carries books it).
+  The reserve withdrawal does not rely on this read: `withdrawReserve` pays at most
+  `protocolReserve − U`, floored at 0, where U is the interest already debited from the book and
+  not yet charged to any position, so the reserve that will cover the unrecorded loss of a position
+  last charged while healthy stays in the pot (`test/fix1130/ReserveLeavesOnlyOnceCollected.t.sol`).
+  Two things follow. A position already charged whose stake is below its debt, and not yet
+  liquidated, carries a loss that is not in U; the withdrawal does not hold it back, and the
+  liquidation that records it is open to anyone. After a period with no activity U is large, so a
+  withdrawal pays less, or nothing, until the book is touched.
 
 ## Out of scope
 
