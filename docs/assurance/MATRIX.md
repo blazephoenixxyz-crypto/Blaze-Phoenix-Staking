@@ -15,7 +15,7 @@ empty and live), and after the reward debts were made to round up at the checkpo
 made to refresh the position's equity summand (`test/hardening/AttributionRefreshesEquity.t.sol`,
 with the campaign invariants in `test/InvariantsFullSurface.t.sol`), and after the batch poke and
 the direct seizure were made to book their caller's own loss before the bonus they pay (the
-LOSS-FIRST carrier tests in `test/hardening/MaintenanceBeforePayment.t.sol`), and after bit 4 of `auditInvariants` was made to read the boost bound that holds on every clock (`test/hardening/AuditBit4Clock.t.sol`), and after the deferred credit was pinned to its one quote (`test/hardening/DeferredPureYieldQuote.t.sol`), and after `syncEquity` was made to write off a position whose stake no longer exceeds its debt (`test/hardening/UnderwaterWriteOffUnblocksCancel.t.sol`). The counting rule below also counts
+LOSS-FIRST carrier tests in `test/hardening/MaintenanceBeforePayment.t.sol`), and after bit 4 of `auditInvariants` was made to read the boost bound that holds on every clock (`test/hardening/AuditBit4Clock.t.sol`), and after the deferred credit was pinned to its one quote (`test/hardening/DeferredPureYieldQuote.t.sol`), and after `syncEquity` was made to write off a position whose stake no longer exceeds its debt (`test/hardening/UnderwaterWriteOffUnblocksCancel.t.sol`), and after the reserve withdrawal was made to pay only revenue a position has already paid, holding back the interest debited from the book and not yet charged (`test/fix1130/ReserveLeavesOnlyOnceCollected.t.sol`). The counting rule below also counts
 the report-only `check_*` specs; the script prints the totals (`tests counted: N in M files`), and
 counts move with every change, so measure them rather than trusting a number written here.
 Regenerate with:
@@ -93,18 +93,18 @@ zero is a fact about the suite and the place to look first.
 
 | area | P | A | D | V | Q | S | G | T | E | Y | M | I | H | R | Z | K | W | O | X | C | N | U | L | J |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| deposit / top-up / lock | - | 70 | 96 | 68 | 49 | 10 | 71 | 312 | 54 | 97 | 54 | 33 | 4 | - | - | 33 | 40 | 56 | **0** | 172 | 103 | **0** | - | - |
+| deposit / top-up / lock | - | 72 | 104 | 72 | 49 | 10 | 70 | 320 | 54 | 101 | 53 | 34 | 4 | - | - | 33 | 44 | 61 | **0** | 180 | 108 | **0** | - | - |
 | withdraw | - | 1 | 4 | 7 | 5 | 3 | 14 | 29 | 4 | 9 | 12 | 3 | **0** | - | - | 8 | 4 | 2 | **0** | 17 | 6 | **0** | - | - |
-| borrow / repay | - | 41 | 57 | 54 | 21 | 8 | 39 | 207 | 37 | 82 | 23 | 20 | 3 | - | - | 13 | 38 | 26 | **0** | 103 | 76 | **0** | - | - |
-| interest | - | 9 | 9 | 9 | 6 | **0** | 6 | 37 | 5 | 17 | 3 | 1 | **0** | - | - | 2 | 8 | 8 | **0** | 12 | 22 | **0** | - | - |
-| emission / rewards | - | 37 | 88 | 50 | 48 | 9 | 43 | 230 | 34 | 58 | 36 | 25 | 2 | - | - | 51 | 25 | 49 | **0** | 179 | 85 | **0** | - | - |
+| borrow / repay | - | 43 | 65 | 58 | 21 | 8 | 38 | 215 | 37 | 86 | 22 | 21 | 3 | - | - | 13 | 42 | 31 | **0** | 111 | 81 | **0** | - | - |
+| interest | - | 10 | 14 | 13 | 6 | **0** | 7 | 43 | 5 | 21 | 4 | 1 | **0** | - | - | 2 | 12 | 12 | **0** | 18 | 25 | **0** | - | - |
+| emission / rewards | - | 39 | 95 | 54 | 48 | 9 | 42 | 237 | 34 | 62 | 35 | 26 | 2 | - | - | 51 | 29 | 54 | **0** | 186 | 91 | **0** | - | - |
 | pure yield | - | 10 | 12 | 12 | 7 | 2 | 8 | 45 | 6 | 18 | 5 | 6 | 1 | - | - | 5 | 6 | 12 | **0** | 25 | 34 | **0** | - | - |
-| liquidation | - | 2 | 7 | 6 | 3 | **0** | 10 | 28 | 7 | 11 | 6 | 2 | **0** | - | - | **0** | 3 | 1 | **0** | 12 | 14 | **0** | - | - |
+| liquidation | - | 3 | 9 | 6 | 3 | **0** | 10 | 30 | 7 | 11 | 6 | 3 | **0** | - | - | **0** | 3 | 1 | **0** | 14 | 14 | **0** | - | - |
 | maintenance windows | - | 7 | 8 | 3 | 3 | 2 | 6 | 26 | **0** | 10 | 6 | **0** | 1 | - | - | 1 | 3 | 5 | **0** | 8 | 6 | **0** | - | - |
 | lock sweep / poke | - | 65 | 32 | 19 | 6 | 2 | 20 | 90 | 13 | 29 | 17 | 12 | 2 | - | - | 9 | 8 | 21 | **0** | 43 | 22 | **0** | - | - |
-| emergency / breaker | - | 25 | 22 | 42 | 2 | 7 | 56 | 102 | 11 | 163 | 24 | 14 | 3 | - | - | 3 | 50 | 18 | **0** | 86 | 35 | **0** | - | - |
-| admin / reserves | - | 29 | 60 | 65 | 36 | 7 | 42 | 203 | 33 | 77 | 37 | 18 | 3 | - | - | 32 | 52 | 41 | **0** | 211 | 67 | **0** | - | - |
-| views / solvency | - | 30 | 47 | 48 | 24 | 11 | 38 | 175 | 21 | 70 | 31 | 16 | 2 | - | - | 14 | 37 | 30 | **0** | 99 | 67 | **0** | - | - |
+| emergency / breaker | - | 25 | 25 | 46 | 2 | 7 | 57 | 106 | 11 | 167 | 25 | 14 | 3 | - | - | 3 | 54 | 22 | **0** | 90 | 36 | **0** | - | - |
+| admin / reserves | - | 31 | 68 | 69 | 36 | 7 | 41 | 211 | 33 | 81 | 36 | 19 | 3 | - | - | 32 | 56 | 46 | **0** | 219 | 73 | **0** | - | - |
+| views / solvency | - | 32 | 49 | 49 | 24 | 11 | 37 | 177 | 21 | 71 | 30 | 17 | 2 | - | - | 14 | 38 | 32 | **0** | 101 | 70 | **0** | - | - |
 
 288 cells: 60 without object, 228 measured, **32 empty**.
 
@@ -133,7 +133,7 @@ except in the maintenance-windows area.
 ### 5.3 Thinnest non-empty cells (count 1 and 2)
 
 - **1** (6): A·withdraw, I·interest, H·pure yield, O·liquidation, H·maintenance windows, K·maintenance windows
-- **2** (11): O·withdraw, K·interest, H·emission / rewards, S·pure yield, A·liquidation, I·liquidation, S·maintenance windows, S·lock sweep / poke, H·lock sweep / poke, Q·emergency / breaker, H·views / solvency
+- **2** (9): O·withdraw, K·interest, H·emission / rewards, S·pure yield, S·maintenance windows, S·lock sweep / poke, H·lock sweep / poke, Q·emergency / breaker, H·views / solvency
 
 The full ordering (every count) is printed by the script.
 

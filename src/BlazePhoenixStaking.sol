@@ -575,16 +575,21 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         emit EmissionFunded(msg.sender, amount_);
     }
 
-    /// @notice Withdraw protocol revenue to the IMMUTABLE treasury only. Cannot touch principal
-    ///         (bounded by protocolReserve) and cannot pick a destination. Refused when the book
-    ///         would read a hard breach after it.
-    /// @param amount_ requested BZPX; anything above `protocolReserve` is clamped to it
+    /// @notice Withdraw protocol revenue to the IMMUTABLE treasury only, and only for the part of
+    ///         the reserve already collected from positions. Cannot touch principal (bounded by
+    ///         protocolReserve) and cannot pick a destination. Refused when the book would read a
+    ///         hard breach after it.
+    /// @param amount_ requested BZPX; anything above the collected part of the reserve
+    ///        (`protocolReserve` less the interest not yet charged to any position) is clamped to it
     function withdrawReserve(uint256 amount_)
         external nonReentrant onlyRole(ROLE_ADMIN) whenNotEmergency conserves
     {
         if (amount_ == 0) revert Staking__ZeroAmount();
         _updateGlobal();   // read the book as of now: the elapsed interest slice moves the reserve and the claims
-        amount_ = _min(amount_, protocolReserve);
+        // Revenue leaves only once it has been collected. The interest slice lands in the reserve
+        // when the book is debited, before any position has paid it; U is that part, and the reserve
+        // is what covers it if the position cannot. Read after the accrual above.
+        amount_ = _min(amount_, _sub0(protocolReserve, _unattributedInterest()));
         protocolReserve -= amount_;
         _pay(treasury, amount_);
         // Revenue leaves only while every claim is covered, read AFTER it leaves: once a hidden
@@ -2104,6 +2109,11 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///      the conserves identity so the check stays floor-free and linear in every regime.
     function _pendingDistribution() internal view returns (uint256) {
         return _sub0(totalRewardDistributed, totalRewardsPaid);
+    }
+
+    /// @dev Interest already debited from the book and not yet charged to any position (U).
+    function _unattributedInterest() internal view returns (uint256) {
+        return _sub0(totalInterestAccruedGlobal, _interestAttributed);
     }
 
     /// @dev Every payment at par leaves through here: the reward and pure settles and the keeper
