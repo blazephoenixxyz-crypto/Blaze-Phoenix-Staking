@@ -735,6 +735,8 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///         rest to `totalBadDebt`, where `absorbBadDebt` can cover it. Without it the shortfall
     ///         stays inside the floored `owed()` and no recapitalisation reaches it. A position
     ///         above water, or without debt, is only re-checkpointed.
+    ///         Unlike that exit, the write-off is not the holder's choice: a credit already
+    ///         deferred to the position (`pendingRewards`) stays owed to it, as after a liquidation.
     /// @param user_ the position to sync
     function syncEquity(address user_) external {
         if (!emergencyMode) revert Staking__EmergencyNotActive();

@@ -398,6 +398,12 @@ M = [
       old="        delete _rewardDeferred[msg.sender];   // deferred emission is unpaid emission: forfeited too",
       new="        // MUTANT",
       teste="test_EMISDEFER_emergencyExitForfeitsTheDeferredCredit"),
+ # ── WRITEOFF-CREDIT: the write-off keeps the credit the exit forfeits (test/hardening/WriteOffKeepsDeferredCredit.t.sol)
+ dict(nome="syncEquity: the write-off also deletes the deferred credit",
+      f=F,
+      old="        delete _users[user_];   // `_rewardDeferred` stays: emission earned before, still hers\n",
+      new="        delete _users[user_]; delete _rewardDeferred[user_]; // MUTANT\n",
+      teste="test_WRITEOFFCREDIT_thirdPartyWriteOffKeepsTheCredit"),
  # ── ERODED-EXIT: an eroded borrower closes by its own exit (test/hardening/ErodedBorrowerEmergencyExit.t.sol)
  dict(nome="emergencyWithdraw: a position with debt but no stake is refused again",
       f=F,

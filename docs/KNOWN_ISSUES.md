@@ -16,7 +16,9 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   borrower sweep) is not netted against the booked loss on its own. `absorbBadDebt` applies the
   reserve first, and anyone may call it with `amount_ = 0` to do only that.
   Emission and pure yield deferred under a breach stay owed to their position and are paid by
-  that position's first settlement after the breach clears. The deferred credit has one quote,
+  that position's first settlement after the breach clears. A position closed by a liquidation or
+  by the `syncEquity` write-off keeps that credit and claims it the same way; only the holder's own
+  `emergencyWithdraw` forfeits it (`test/hardening/WriteOffKeepsDeferredCredit.t.sol`). The deferred credit has one quote,
   `pendingRewards`, whichever channel it came from; `pendingPureYield` quotes the un-settled
   share only, and the two sum to what a claim pays when the settle does not defer. The settle
   defers instead of paying under a hard breach, while the position's own loss (the debt its stake
