@@ -2420,8 +2420,12 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         if (totalStaked == 0) return totalDebt > 0 ? type(uint256).max : 0;
         return ML.mulDiv(totalDebt, WAD, totalStaked);
     }
-    /// @notice The largest amount `borrow` would accept from `user_` right now; 0 while `borrow`
-    ///         is closed: paused, in an emergency, or under a hard breach.
+    /// @notice The largest amount `borrow` accepts from `user_` on the book as it reads right now;
+    ///         0 while `borrow` is closed: paused, in an emergency, or under a hard breach. It
+    ///         does not model the maintenance sweep `borrow` runs first: when that sweep books
+    ///         another position's loss and leaves the book short, `borrow` reverts with
+    ///         `Staking__InvariantBreached` although this read a positive amount
+    ///         (docs/KNOWN_ISSUES.md).
     /// @param  user_ any position
     /// @return m min(LTV room on the projected stake, protocol utilisation room)
     function maxBorrowOf(address user_) external view returns (uint256 m) {
