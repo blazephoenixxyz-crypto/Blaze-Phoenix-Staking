@@ -25,10 +25,11 @@ import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 ///         Oracle: the deficit the same book reads after carol's loss is recorded (there
 ///         `stakedOverdraw == 0`, so the read does not depend on the term under test).
 ///
-///         Red at 0c4a171 (`_owed()` counted the whole reserve): the three tests. The first two
+///         Red at 0c4a171 (`_owed()` counted the whole reserve): the four tests. The first two
 ///         fail on the covered book reading a breach; the third fails on the exact value (the
 ///         read was the whole overdraw, not its uncovered part) and pins the other side of the
-///         clamp: the fix removes the covered part only.
+///         clamp: the fix removes the covered part only. The fourth fails on `owed` reading a
+///         rounding overdraw above the balance, with stake in the book.
 contract OverdrawTheReserveCoversReadsSolventTest is Base {
     uint256 internal constant STAKE = 1_000_000e18;
     uint256 internal constant DUST = 1e10;   // CONSERVATION_DUST
@@ -134,6 +135,98 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
         // One wei inside the dust: not a breach.
         _spendReserveDownTo(overdraw - DUST);
         assertTrue(staking.isSolvent(), "a shortfall inside the dust reads solvent");
+    }
+
+    /// A stake arrives while an overdraw is open, so `totalStaked > 0` and `stakedOverdraw > 0`
+    /// hold at once. `deposit` closes 90 days before `emissionEnd`, and inside the emission no
+    /// book erodes a borrower past her stake (a borrower at the LTV cap needs the index to grow
+    /// by 2 WAD; below the kink the curve charges at most 5% a year), so the overdraw a deposit
+    /// can meet is the rounding one of `_roundingOverdraw`. The reserve counts net of it
+    /// whatever `totalStaked` is: the read is the balance on the covered side, and the
+    /// uncovered part on the short side.
+    /// Oracle: the token balance.
+    /// Gamut: an overdraw of 1 wei and of 2 wei; a deposit of 1 wei, of one wei past the dust,
+    /// and of a whole stake.
+    function test_OVERDRAWREAD_aStakeArrivingOnAnOpenOverdrawLeavesTheReadOnTheReserve() public {
+        uint256[2] memory seeds = [uint256(1), 6];
+        uint256[3] memory arriving = [uint256(1), DUST + 1, STAKE];
+        for (uint256 s; s < seeds.length; ++s) {
+            uint256 book = vm.snapshotState();
+            uint256 overdraw = _roundingOverdraw(seeds[s]);
+            assertEq(overdraw, s + 1, "setup: the gamut is an overdraw of 1 wei, then of 2 wei");
+
+            for (uint256 i; i < arriving.length; ++i) {
+                uint256 snap = vm.snapshotState();
+                vm.prank(alice);
+                staking.deposit(arriving[i], 90);
+                assertEq(staking.totalStaked(), arriving[i], "setup: the book holds the arriving stake");
+                assertEq(staking.stakedOverdraw(), overdraw, "setup: the overdraw is still open");
+                assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded");
+                uint256 balance = token.balanceOf(address(staking));
+
+                // Covered side: owed is the balance, to the wei, and there is no breach to trip.
+                BlazePhoenixStaking.SolvencyReport memory r = staking.solvency();
+                assertEq(r.owed, balance, "owed is the balance with stake in the book");
+                assertEq(r.deficit, 0, "a covered overdraw reads no deficit with stake in the book");
+                assertTrue(r.solvent, "the report reads solvent with stake in the book");
+                vm.prank(address(0xBEEF));
+                vm.expectRevert(BlazePhoenixStaking.Staking__NoBreach.selector);
+                staking.tripBreaker();
+
+                // Short side: with no reserve left, the whole overdraw reads, and only that.
+                _spendReserveDownTo(0);
+                r = staking.solvency();
+                assertEq(r.owed, balance + overdraw, "the uncovered overdraw reads with stake in the book");
+                assertEq(r.deficit, overdraw, "the deficit is the uncovered overdraw");
+                vm.revertToState(snap);
+            }
+            vm.revertToState(book);
+        }
+    }
+
+    /// The rounding overdraw. Three borrowers are each charged the floor of their own interest
+    /// while the book was debited the floor of the whole slice, so `totalStaked` sits a wei or
+    /// two under the stakes the positions record. Once all three have repaid and left, the last
+    /// exit takes `totalStaked` to zero and the rest is carried in `stakedOverdraw`; no
+    /// attribution is left to settle it.
+    function _roundingOverdraw(uint256 seed) internal returns (uint256 overdraw) {
+        address[3] memory who = [bob, carol, keeper];
+        for (uint256 i; i < who.length; ++i) {
+            vm.prank(who[i]);
+            staking.deposit(STAKE + 1e9 * (i + 1) + seed * 7 + i, 90);
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        for (uint256 i; i < who.length; ++i) {
+            vm.prank(who[i]);
+            staking.borrow(123_456_789_123_456_789_123 * (i + 1) + seed * 1_000_003 + i * 17);
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.warp(vm.getBlockTimestamp() + 91 days + seed * 3_601);
+        for (uint256 i; i < who.length; ++i) {
+            vm.prank(who[i]);
+            staking.repay(type(uint256).max);
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+
+        uint256 recorded;
+        for (uint256 i; i < who.length; ++i) recorded += _stakeOf(who[i]);
+        uint256 shortBy = recorded - staking.totalStaked();
+        for (uint256 i; i < who.length; ++i) {
+            uint256 stake = _stakeOf(who[i]);
+            vm.prank(who[i]);
+            staking.withdraw(stake);
+        }
+        overdraw = staking.stakedOverdraw();
+        assertGt(overdraw, 0, "setup: the last exit overdrew totalStaked");
+        assertEq(overdraw, shortBy, "setup: the overdraw is what totalStaked was short of the recorded stakes");
+        assertEq(staking.totalStaked(), 0, "setup: every stake left");
+        assertEq(staking.totalDebt(), 0, "setup: every debt was repaid");
+        assertGe(staking.protocolReserve(), overdraw, "setup: the reserve covers the overdraw");
+        assertGe(staking.maxLockDaysAvailable(), 90, "setup: deposit is still open");
+    }
+
+    function _stakeOf(address user) internal view returns (uint256 stake) {
+        (stake,,,,,,,,,,,,,) = staking.getUserInfo(user);
     }
 
     /// Lowers `protocolReserve` to `target` and raises `rewardReserve` by the same amount.

@@ -455,6 +455,11 @@ M = [
       old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
       new="        uint256 ledgerSum = _sub0(totalStaked + rewardReserve + protocolReserve, stakedOverdraw); // MUTANT",
       teste="test_OVERDRAWREAD_anOverdrawPastTheReserveStillReadsItsUncoveredPart"),
+ dict(nome="_owed: the overdraw nets out of the reserve only while the book holds no stake (a deposit on an open overdraw reads the whole reserve as a claim)",
+      f=F,
+      old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
+      new="        uint256 ledgerSum = totalStaked + rewardReserve + (totalStaked == 0 ? _sub0(protocolReserve, stakedOverdraw) : protocolReserve); // MUTANT",
+      teste="test_OVERDRAWREAD_aStakeArrivingOnAnOpenOverdrawLeavesTheReadOnTheReserve"),
  # ── EMIS-DEFER at liquidation: the settle reads the pot after the loss it books (test/hardening/EmissionDeferredUnderBreach.t.sol)
  dict(nome="emission settle: the breach read ignores the position's own loss (a liquidation that books it pays at par)",
       f=F,
