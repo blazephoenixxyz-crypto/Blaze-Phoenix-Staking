@@ -444,6 +444,17 @@ M = [
       old="        uint256 ledgerNet = _sub0(ledgerSum, totalDebt);\n        owed_ = ledgerNet + _sub0(totalRewardDistributed, totalRewardsPaid);",
       new="        owed_ = _sub0(ledgerSum + _sub0(totalRewardDistributed, totalRewardsPaid), totalDebt); // MUTANT",
       teste="test_OWEDREAD_unbookedLossReadsAsABreachBoundedByTheRealDeficit"),
+ # ── OVERDRAW-READ: the reserve counts net of the overdraw it will settle (test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol)
+ dict(nome="_owed: the whole reserve is a claim (an overdraw the reserve covers reads as a breach anyone can trip)",
+      f=F,
+      old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
+      new="        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve; // MUTANT",
+      teste="test_OVERDRAWREAD_aReserveCoveredOverdrawReadsSolventAndCannotBeTripped"),
+ dict(nome="_owed: the overdraw nets out of the whole ledger, not of the reserve (an overdraw past the reserve reads solvent)",
+      f=F,
+      old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
+      new="        uint256 ledgerSum = _sub0(totalStaked + rewardReserve + protocolReserve, stakedOverdraw); // MUTANT",
+      teste="test_OVERDRAWREAD_anOverdrawPastTheReserveStillReadsItsUncoveredPart"),
  # ── EMIS-DEFER at liquidation: the settle reads the pot after the loss it books (test/hardening/EmissionDeferredUnderBreach.t.sol)
  dict(nome="emission settle: the breach read ignores the position's own loss (a liquidation that books it pays at par)",
       f=F,
@@ -1010,8 +1021,8 @@ dict(nome='isSolvent: reads only the recorded loss, not the floored read (OWED-R
 # ── OWED-READ with the emission reserve live (R > 0 at the breach; test/hardening/UnbookedLossReadIsALowerBound.t.sol)
 dict(nome='_owed: the emission reserve left out of the ledger (OWED-READ, R > 0)',
      f=F,
-     old='        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve;\n',
-     new='        uint256 ledgerSum = totalStaked + protocolReserve; // MUTANT\n',
+     old='        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);\n',
+     new='        uint256 ledgerSum = totalStaked + _sub0(protocolReserve, stakedOverdraw); // MUTANT\n',
      teste='test_OWEDREAD_liveEmissionReserve_theBreachNetsItWithTheOtherReserves'),
 dict(nome="claimPureYield: the sweep runs between the emission and the pure-yield settles, so an unbooked loss pays her emission at par (OWED-READ, R > 0)",
      f=F,

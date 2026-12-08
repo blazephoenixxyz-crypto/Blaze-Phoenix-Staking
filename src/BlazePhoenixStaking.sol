@@ -2101,8 +2101,11 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///      `balance + totalBadDebt + unrecordedLoss >= owed` always holds. Attribution,
     ///      liquidation or the borrower's emergency exit records it. Netting it hid an insolvency the claimants then paid first-come-first-
     ///      served: `isSolvent()` read true while the last staker could not exit.
+    ///      The reserve counts net of `stakedOverdraw`: the attribution that settles an overdraw
+    ///      takes it from the reserve first, so that part of the reserve is not a claim, and only
+    ///      the overdraw past the reserve reads as a deficit before it is recorded.
     function _owed() internal view returns (uint256 owed_) {
-        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve;
+        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);
         uint256 ledgerNet = _sub0(ledgerSum, totalDebt);
         owed_ = ledgerNet + _sub0(totalRewardDistributed, totalRewardsPaid);
     }
