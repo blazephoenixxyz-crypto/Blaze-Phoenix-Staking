@@ -17,7 +17,7 @@ contract SweepResyncsIdleBorrowerTest is Base {
         token.mint(b, 20_000_000e18);
         vm.prank(h); token.approve(address(staking), type(uint256).max);
         vm.prank(b); token.approve(address(staking), type(uint256).max);
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.prank(h); staking.deposit(1_000_000e18, 2555);
         vm.prank(b); staking.deposit(20_000_000e18, 2555);
         vm.roll(block.number + 20);
@@ -36,10 +36,10 @@ contract SweepResyncsIdleBorrowerTest is Base {
 ///         A debt-free 1M position and an idle 20M borrower at 9.9M of debt, both on 2555-day locks,
 ///         over one year: settled once at the end ("idle") or by a daily claim of the debt-free
 ///         position ("daily"), whose transactions carry the sweep that resyncs the borrower.
-///         Measured on the 8-year 180M schedule: the idle book charges 331,650.00 BZPX of interest
+///         Measured on the 8-year 135M schedule: the idle book charges 331,650.00 BZPX of interest
 ///         against 333,730.36 BZPX daily (the same as on 82febb5), and pays the debt-free position
-///         2,792,792.79 BZPX of emission against 2,835,435.56 daily (42,642.77 less); the
-///         borrower's own settle returns 926,229.73 BZPX of the window to the reserve.
+///         2,094,594.59 BZPX of emission against 2,126,576.67 daily (31,982.08 less); the
+///         borrower's own settle returns 694,672.30 BZPX of the window to the reserve.
 contract InterestStaleWeightTest is Base {
     address internal honest = address(0xA0);
     address internal borrower = address(0xB0);
@@ -61,7 +61,7 @@ contract InterestStaleWeightTest is Base {
 
     /// `gap` = the debt-free position's claim cadence (0 = only at the end).
     function _run(uint256 gap) internal returns (R memory r) {
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         _mk(honest, 1_000_000e18);
         _mk(borrower, B_STAKE);
         vm.roll(block.number + 20);

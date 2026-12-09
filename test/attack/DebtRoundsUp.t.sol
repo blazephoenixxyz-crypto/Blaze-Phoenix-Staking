@@ -51,7 +51,7 @@ contract DebtRoundsUpTest is Base {
 
     function _replay() internal {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         h = new EmissionShareHandler(staking, token);
         h.stake(20405, 7904);
         h.warp(2512104316065048546728235137552254);
@@ -199,7 +199,7 @@ contract DebtRoundsUpTest is Base {
     /// Emission channel, 2 sybils × 100 windows of 12 s: floored, paid ended 49 wei above distributed.
     function test_I7_rewardDebt_grindingSybilsCannotPayAboveDistributed() public {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         _sybils(2, 1000);
         _grind(100, 8, 12, false);
         _assertWhole("I7 emission grind");
@@ -249,7 +249,7 @@ contract DebtRoundsUpTest is Base {
     function _checkpointCase(uint256 first, uint256 amt, uint256 dt) internal {
         assertEq(staking.emissionEnd(), block.timestamp + 2920 days, "fixture: the programme starts now");
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.prank(bob);
         staking.deposit(10_000_000e18, 90);
         vm.prank(bob);
@@ -273,7 +273,7 @@ contract DebtRoundsUpTest is Base {
     /// depositor) the debt is the exact product, 0, not 1.
     function test_I7_anExactProductAddsNothing() public {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.prank(alice);
         staking.deposit(1_000e18, 90);
         assertEq(staking.accRewardPerShare(), 0, "the accumulator already moved");
@@ -295,7 +295,7 @@ contract DebtRoundsUpTest is Base {
         uint256 t0 = block.timestamp;
         uint256 n0 = block.number;
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.prank(alice);
         staking.deposit(first, 365);
         vm.warp(t0 + dt1);

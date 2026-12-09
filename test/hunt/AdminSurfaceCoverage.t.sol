@@ -35,7 +35,7 @@ contract AdminSurfaceCoverageTest is Base {
     /// sweep can find: 365 days of it are 15.5M − 25 760 000 wei.
     function _seed(uint256 emptyPoolFor) internal {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         // O construtor concede DEFAULT_ADMIN_ROLE + ROLE_ADMIN ao deployer, mas
         // NUNCA concede GUARDIAN a ninguem: pause() e declareEmergency() ficam
         // inalcancaveis ate uma tx separada o conceder (o Deploy.s.sol lembra-o

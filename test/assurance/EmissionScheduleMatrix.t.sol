@@ -2,21 +2,21 @@
 pragma solidity 0.8.28;
 
 // =============================================================================================
-//  EMISSION SCHEDULE MATRIX — the 180M / 8-year schedule (a linear base plus a bonus that halves
+//  EMISSION SCHEDULE MATRIX — the 135M / 8-year schedule (a linear base plus a bonus that halves
 //  every two years, biennial halving), range x vector x dimension.
 //
 //  Every literal below is derived independently of the contract, from the published numbers
-//  (a 120M base, linear over 8 years; a 60M bonus paid 32M, 16M, 8M, 4M over four 2-year periods;
-//  180M in total), never from the contract's closed form or its private series:
+//  (a 90M base, linear over 8 years; a 45M bonus paid 24M, 12M, 6M, 3M over four 2-year periods;
+//  135M in total), never from the contract's closed form or its private series:
 //    P = 2 * 365 days = 63 072 000 s (one period), T = 4 * P = 252 288 000 s (the close);
-//    the base pays RB = floor(120M / T) = 475 646 879 756 468 797 wei/s throughout;
+//    the base pays RB = floor(90M / T) = 356 735 159 817 351 598 wei/s throughout;
 //    period q pays its bonus budget at the floored rate floor(budget_q / P), so the rate in force is
-//      R0 = RB + floor(32M / P) = 983 003 551 496 702 181 wei/s,  R1 = RB + floor(16M / P) = 729 325 215 626 585 489,
-//      R2 = RB + floor(8M / P)  = 602 486 047 691 527 143 wei/s,  R3 = RB + floor(4M / P) = 539 066 463 723 997 970;
-//    the bonus floor leaves REM0..REM3 = 4 352 000 / 2 176 000 / 1 088 000 / 544 000 wei and the base
-//    floor leaves REM_BASE = 120M - RB * T = 142 464 000 wei; each bonus remainder is paid in the
+//      R0 = RB + floor(24M / P) = 737 252 663 622 526 636 wei/s,  R1 = RB + floor(12M / P) = 546 993 911 719 939 117,
+//      R2 = RB + floor(6M / P)  = 451 864 535 768 645 357 wei/s,  R3 = RB + floor(3M / P) = 404 299 847 792 998 477;
+//    the bonus floor leaves REM0..REM3 = 3 264 000 / 1 632 000 / 32 352 000 / 47 712 000 wei and the base
+//    floor leaves REM_BASE = 90M - RB * T = 43 776 000 wei; each bonus remainder is paid in the
 //    turn second that closes its period (at P, 2P, 3P), and REM3 + REM_BASE in the closing second
-//    (at T), so the close is exact: E(T) = 180M = TOTAL_REWARDS.
+//    (at T), so the close is exact: E(T) = 135M = TOTAL_REWARDS.
 //
 //  Ranges:     dt = 0, 1 s, every year boundary k * 365 days (k = 1..8), kP - 1 / kP / kP + 1 at each
 //              turn (k = 1, 2, 3), T - 1 / T / T + 1, long after the close; fuzz over dt.
@@ -39,19 +39,19 @@ contract EmissionScheduleMatrixTest is Base {
     uint256 internal constant YEAR  = 31_536_000;                      // 365 days
     uint256 internal constant P     = 63_072_000;                      // 2 * 365 days
     uint256 internal constant T     = 252_288_000;                     // 4 * P = 2920 days
-    uint256 internal constant TOTAL = 180_000_000e18;
-    uint256 internal constant R0    = 983_003_551_496_702_181;         // floor(120M / T) + floor(32M / P) wei/s
-    uint256 internal constant R1    = 729_325_215_626_585_489;         // floor(120M / T) + floor(16M / P)
-    uint256 internal constant R2    = 602_486_047_691_527_143;         // floor(120M / T) + floor(8M / P)
-    uint256 internal constant R3    = 539_066_463_723_997_970;         // floor(120M / T) + floor(4M / P)
-    uint256 internal constant REM0  = 4_352_000;                       // 32M - floor(32M / P) * P
-    uint256 internal constant REM1  = 2_176_000;                       // 16M - floor(16M / P) * P
-    uint256 internal constant REM2  = 1_088_000;                       // 8M - floor(8M / P) * P
-    uint256 internal constant REM3  = 544_000;                         // 4M - floor(4M / P) * P
-    uint256 internal constant REM_BASE = 142_464_000;                  // 120M - floor(120M / T) * T
+    uint256 internal constant TOTAL = 135_000_000e18;
+    uint256 internal constant R0    = 737_252_663_622_526_636;         // floor(90M / T) + floor(24M / P) wei/s
+    uint256 internal constant R1    = 546_993_911_719_939_117;         // floor(90M / T) + floor(12M / P)
+    uint256 internal constant R2    = 451_864_535_768_645_357;         // floor(90M / T) + floor(6M / P)
+    uint256 internal constant R3    = 404_299_847_792_998_477;         // floor(90M / T) + floor(3M / P)
+    uint256 internal constant REM0  = 3_264_000;                       // 24M - floor(24M / P) * P
+    uint256 internal constant REM1  = 1_632_000;                       // 12M - floor(12M / P) * P
+    uint256 internal constant REM2  = 32_352_000;                      // 6M - floor(6M / P) * P (R0 is odd at the 2nd shift)
+    uint256 internal constant REM3  = 47_712_000;                      // 3M - floor(3M / P) * P
+    uint256 internal constant REM_BASE = 43_776_000;                  // 90M - floor(90M / T) * T
     uint256 internal constant MIN_W = 1_000e18;                        // MIN_EMISSION_WEIGHT
     /// TOTAL - E(90 days) = TOTAL - R0 * 90 days: what the window from a 90-day unlock to the close schedules.
-    uint256 internal constant AFTER_90_DAYS = 172_356_164_383_561_643_840_544_000;
+    uint256 internal constant AFTER_90_DAYS = 129_267_123_287_671_232_878_464_000;
     /// Bound on what the per-share floor of the accumulator leaves accrued but unpaid.
     uint256 internal constant DUST_BOUND = 1e10;
 
@@ -118,20 +118,20 @@ contract EmissionScheduleMatrixTest is Base {
     }
 
     function test_EmittedAtOneSecondInIsExactlyTheInitialRate() public view {
-        assertEq(staking.emittedAt(START + 1), 983_003_551_496_702_181,
-                 "one second at the period-0 rate: floor(120M / 2920 days) + floor(32M / 730 days)");
+        assertEq(staking.emittedAt(START + 1), 737_252_663_622_526_636,
+                 "one second at the period-0 rate: floor(90M / 2920 days) + floor(24M / 730 days)");
     }
 
     function test_EmittedAtEachYearReleasesItsExactScheduledDelta() public view {
         uint256[8] memory d = [
-            uint256(30_999_999_999_999_999_980_016_000),   // year 1: R0 * 365 days
-            30_999_999_999_999_999_984_368_000,            // year 2: R0 * 365 days + REM0 (the first turn second)
-            22_999_999_999_999_999_981_104_000,            // year 3: R1 * 365 days
-            22_999_999_999_999_999_983_280_000,            // year 4: R1 * 365 days + REM1 (the second turn)
-            18_999_999_999_999_999_981_648_000,            // year 5: R2 * 365 days
-            18_999_999_999_999_999_982_736_000,            // year 6: R2 * 365 days + REM2 (the third turn)
-            16_999_999_999_999_999_981_920_000,            // year 7: R3 * 365 days
-            17_000_000_000_000_000_124_928_000             // year 8: R3 * 365 days + REM3 + REM_BASE (the closing second)
+            uint256(23_249_999_999_999_999_992_896_000),   // year 1: R0 * 365 days
+            23_249_999_999_999_999_996_160_000,            // year 2: R0 * 365 days + REM0 (the first turn second)
+            17_249_999_999_999_999_993_712_000,            // year 3: R1 * 365 days
+            17_249_999_999_999_999_995_344_000,            // year 4: R1 * 365 days + REM1 (the second turn)
+            14_249_999_999_999_999_978_352_000,            // year 5: R2 * 365 days
+            14_250_000_000_000_000_010_704_000,            // year 6: R2 * 365 days + REM2 (the third turn)
+            12_749_999_999_999_999_970_672_000,            // year 7: R3 * 365 days
+            12_750_000_000_000_000_062_160_000             // year 8: R3 * 365 days + REM3 + REM_BASE (the closing second)
         ];
         uint256 sum;
         for (uint256 k = 1; k <= 8; ++k) {
@@ -140,21 +140,21 @@ contract EmissionScheduleMatrixTest is Base {
             sum += d[k - 1];
         }
         assertEq(sum, TOTAL, "oracle self-check: the eight years partition the budget");
-        assertEq(staking.emittedAt(START + 2 * YEAR), 61_999_999_999_999_999_964_384_000,
-                 "two years: the first period's 62M less the 35 616 000 wei the base floor holds back to the close");
+        assertEq(staking.emittedAt(START + 2 * YEAR), 46_499_999_999_999_999_989_056_000,
+                 "two years: the first period's 46.5M less the 10 944 000 wei the base floor holds back to the close");
     }
 
     /// Each of the three turns (2, 4 and 6 years): the second before is on the old period's line,
     /// the turn second pays the old rate plus that period's bonus remainder, the next second the new rate.
     function test_EmittedAtEachBiennialTurnJumpsByTheRatePlusTheFloorRemainder() public view {
         uint256[3] memory before_ = [
-            uint256(61_999_999_016_996_448_463_329_819), 107_999_999_270_674_784_300_006_511, 145_999_999_397_513_952_200_536_857
+            uint256(46_499_999_262_747_336_363_265_364), 80_999_999_453_006_088_256_540_883, 109_499_999_548_135_464_166_170_643
         ];
         uint256[3] memory at_ = [
-            uint256(61_999_999_999_999_999_964_384_000), 107_999_999_999_999_999_928_768_000, 145_999_999_999_999_999_893_152_000
+            uint256(46_499_999_999_999_999_989_056_000), 80_999_999_999_999_999_978_112_000, 109_499_999_999_999_999_967_168_000
         ];
         uint256[3] memory after_ = [
-            uint256(62_000_000_729_325_215_590_969_489), 108_000_000_602_486_047_620_295_143, 146_000_000_539_066_463_617_149_970
+            uint256(46_500_000_546_993_911_708_995_117), 81_000_000_451_864_535_746_757_357, 109_500_000_404_299_847_760_166_477
         ];
         for (uint256 k = 1; k <= 3; ++k) {
             string memory turn = string.concat("turn ", vm.toString(k), " (", vm.toString(2 * k), " years)");
@@ -167,19 +167,19 @@ contract EmissionScheduleMatrixTest is Base {
             assertEq(a - b, _rate(k - 1) + _rem(k - 1), string.concat(turn, ": the turn second pays the old rate plus the bonus remainder"));
             assertEq(n - a, _rate(k), string.concat(turn, ": the next second pays the new rate"));
         }
-        assertEq(at_[0] - before_[0], 983_003_551_501_054_181, "turn 1 second: R0 + 4 352 000 wei");
-        assertEq(at_[1] - before_[1], 729_325_215_628_761_489, "turn 2 second: R1 + 2 176 000 wei");
-        assertEq(at_[2] - before_[2], 602_486_047_692_615_143, "turn 3 second: R2 + 1 088 000 wei");
+        assertEq(at_[0] - before_[0], 737_252_663_625_790_636, "turn 1 second: R0 + 3 264 000 wei");
+        assertEq(at_[1] - before_[1], 546_993_911_721_571_117, "turn 2 second: R1 + 1 632 000 wei");
+        assertEq(at_[2] - before_[2], 451_864_535_800_997_357, "turn 3 second: R2 + 32 352 000 wei");
     }
 
     function test_EmittedAtTheEightYearCloseReadsExactlyTotalRewards() public view {
         assertEq(staking.emissionEnd() - staking.emissionStart(), T, "fixture: the programme lasts eight 365-day years");
         uint256 before_ = staking.emittedAt(START + T - 1);
-        assertEq(before_, 179_999_999_460_933_536_132_994_030, "T - 1: still on the period-3 line");
+        assertEq(before_, 134_999_999_595_700_152_115_513_523, "T - 1: still on the period-3 line");
         assertEq(staking.emittedAt(START + T), TOTAL, "T: exactly TOTAL_REWARDS");
         assertEq(staking.emittedAt(START + T + 1), TOTAL, "T + 1: flat");
-        assertEq(TOTAL - before_, 539_066_463_867_005_970,
-                 "the closing second pays R3 plus the 544 000 + 142 464 000 wei the two floors left");
+        assertEq(TOTAL - before_, 404_299_847_884_486_477,
+                 "the closing second pays R3 plus the 47 712 000 + 43 776 000 wei the two floors left");
         assertEq(TOTAL - before_, R3 + REM3 + REM_BASE, "oracle self-check");
     }
 
@@ -294,9 +294,9 @@ contract EmissionScheduleMatrixTest is Base {
 
     function test_SplitFundingReachesTotalRewards_OneWeiMoreIsRefused() public {
         vm.startPrank(admin);
-        staking.fundEmission(24_000_000e18);
-        staking.fundEmission(96_000_000e18);
-        staking.fundEmission(60_000_000e18);
+        staking.fundEmission(18_000_000e18);
+        staking.fundEmission(72_000_000e18);
+        staking.fundEmission(45_000_000e18);
         assertEq(staking.totalEmissionFunded(), TOTAL, "three tranches add up to the cap");
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
         staking.fundEmission(1);
@@ -330,9 +330,9 @@ contract EmissionScheduleMatrixTest is Base {
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
         _normaliseAtUnlock(alice);
         _claimAtTheClose(alice);
-        assertEq(staking.totalRewardDistributed(), 149_000_000_000_000_000_019_984_000, "TOTAL - E(1 year)");
-        assertEq(staking.rewardReserve(), 30_999_999_999_999_999_980_016_000, "E(1 year) = R0 * 365 days stays in the reserve");
-        assertEq(_sweep(), 30_999_999_999_999_999_980_016_000, "and the sweep sends exactly that to the treasury");
+        assertEq(staking.totalRewardDistributed(), 111_750_000_000_000_000_007_104_000, "TOTAL - E(1 year)");
+        assertEq(staking.rewardReserve(), 23_249_999_999_999_999_992_896_000, "E(1 year) = R0 * 365 days stays in the reserve");
+        assertEq(_sweep(), 23_249_999_999_999_999_992_896_000, "and the sweep sends exactly that to the treasury");
     }
 
     function test_AnEmptyFirstPeriodLeavesExactlyItsScheduleForTheSweep() public {
@@ -341,10 +341,10 @@ contract EmissionScheduleMatrixTest is Base {
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
         _normaliseAtUnlock(alice);
         _claimAtTheClose(alice);
-        assertEq(staking.totalRewardDistributed(), 118_000_000_000_000_000_035_616_000,
-                 "periods 1-3, exactly: 118M plus the 35 616 000 wei of base floor paid at the close");
-        assertEq(staking.rewardReserve(), 61_999_999_999_999_999_964_384_000, "the first period, exactly: E(2 years)");
-        assertEq(_sweep(), 61_999_999_999_999_999_964_384_000, "the sweep sends the whole empty period to the treasury");
+        assertEq(staking.totalRewardDistributed(), 88_500_000_000_000_000_010_944_000,
+                 "periods 1-3, exactly: 88.5M plus the 10 944 000 wei of base floor paid at the close");
+        assertEq(staking.rewardReserve(), 46_499_999_999_999_999_989_056_000, "the first period, exactly: E(2 years)");
+        assertEq(_sweep(), 46_499_999_999_999_999_989_056_000, "the sweep sends the whole empty period to the treasury");
         assertEq(staking.rewardReserve(), 0);
     }
 
@@ -371,11 +371,11 @@ contract EmissionScheduleMatrixTest is Base {
     }
 
     function test_OneWeiOfWeightIsPaidTheScheduleScaledByOneOverMinWeight() public {
-        assertEq(_deliveredAfterUnlock(1), 172_356, "floor(X * 1 / 1e21)");
+        assertEq(_deliveredAfterUnlock(1), 129_267, "floor(X * 1 / 1e21)");
     }
 
     function test_OneWeiBelowMinWeightIsStillThrottled() public {
-        assertEq(_deliveredAfterUnlock(MIN_W - 1), 172_356_164_383_561_643_840_371_643, "floor(X * (1e21 - 1) / 1e21)");
+        assertEq(_deliveredAfterUnlock(MIN_W - 1), 129_267_123_287_671_232_878_334_732, "floor(X * (1e21 - 1) / 1e21)");
     }
 
     function test_ExactlyMinWeightIsPaidTheFullSchedule() public {
@@ -389,15 +389,15 @@ contract EmissionScheduleMatrixTest is Base {
     function test_AnUnderfundedWindowPaysWhatTheReserveHeld_LaterFundingIsNeverRetroactive() public {
         vm.prank(admin); staking.fundEmission(10_000_000e18);
         vm.prank(alice); staking.deposit(1_000_000e18, 2555);
-        vm.warp(START + 2 * YEAR); vm.roll(block.number + 2);       // ~62M scheduled against a 10M reserve
-        vm.prank(admin); staking.fundEmission(170_000_000e18);      // settles the dry window first
+        vm.warp(START + 2 * YEAR); vm.roll(block.number + 2);       // ~46.5M scheduled against a 10M reserve
+        vm.prank(admin); staking.fundEmission(125_000_000e18);      // settles the dry window first
         assertEq(staking.totalRewardDistributed(), 10_000_000e18, "the dry window paid what the reserve held");
-        assertEq(staking.rewardReserve(), 170_000_000e18, "the new tranche is untouched by the past");
+        assertEq(staking.rewardReserve(), 125_000_000e18, "the new tranche is untouched by the past");
         _normaliseAtUnlock(alice);
         _claimAtTheClose(alice);
-        assertEq(staking.totalRewardDistributed(), 128_000_000_000_000_000_035_616_000, "10M + (TOTAL - E(2 years))");
-        assertEq(staking.rewardReserve(), 51_999_999_999_999_999_964_384_000, "170M - (TOTAL - E(2 years))");
-        assertEq(_sweep(), 51_999_999_999_999_999_964_384_000, "what the dry window could not pay goes to the treasury");
+        assertEq(staking.totalRewardDistributed(), 98_500_000_000_000_000_010_944_000, "10M + (TOTAL - E(2 years))");
+        assertEq(staking.rewardReserve(), 36_499_999_999_999_999_989_056_000, "125M - (TOTAL - E(2 years))");
+        assertEq(_sweep(), 36_499_999_999_999_999_989_056_000, "what the dry window could not pay goes to the treasury");
     }
 
     // ── vectors: the sweep ───────────────────────────────────────────────────────────────
@@ -462,7 +462,7 @@ contract EmissionScheduleHandler is Test {
     address internal immutable admin;
     address internal immutable keeper;
     address[3] internal actors;
-    uint256 internal constant TOTAL = 180_000_000e18;
+    uint256 internal constant TOTAL = 135_000_000e18;
 
     constructor(BlazePhoenixStaking staking_, address admin_, address keeper_, address a, address b, address c) {
         staking = staking_; admin = admin_; keeper = keeper_;
@@ -507,7 +507,7 @@ contract EmissionScheduleHandler is Test {
 
 contract EmissionScheduleInvariantTest is Base {
     EmissionScheduleHandler internal handler;
-    uint256 internal constant TOTAL = 180_000_000e18;
+    uint256 internal constant TOTAL = 135_000_000e18;
 
     function setUp() public override {
         super.setUp();

@@ -37,7 +37,7 @@ async function world({ token = 'Token' } = {}) {
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
   }
   await st.send(admin, 'grantRole', [ethers.id('GUARDIAN_ROLE'), guardian.hex]);
-  await st.send(admin, 'fundEmission', [E18(180_000_000)]);
+  await st.send(admin, 'fundEmission', [E18(135_000_000)]);
   return { chain, token: tk, staking: st, admin, treasury, guardian, users };
 }
 const solvent = async (st) => st.call('isSolvent');
@@ -89,8 +89,8 @@ console.log('\n── V2 :: first-depositor and dust-weight inflation ───�
   // The property is proportionality, not a hard zero. Emission below the throttle mark is scaled
   // by weight, so a dust position earns dust rather than the whole schedule. Measured against the
   // counterfactual it would have captured unthrottled.
-  // R0 = period-0 rate of the 8-year emission: linear base 120M / 8 years + first bonus 32M / 2 years.
-  const R0 = (120_000_000n * 10n ** 18n) / (8n * YEAR) + (32_000_000n * 10n ** 18n) / (2n * YEAR);
+  // R0 = period-0 rate of the 8-year emission: linear base 90M / 8 years + first bonus 24M / 2 years.
+  const R0 = (90_000_000n * 10n ** 18n) / (8n * YEAR) + (24_000_000n * 10n ** 18n) / (2n * YEAR);
   const unthrottled = R0 * (30n * DAY)   /* R0 x 30 days */;
   console.log(`     unthrottled, that solitary window would have been worth ${fmt(unthrottled)}`);
   console.log(`     dust actually captured ${dustRw} wei — a factor of ${dustRw === 0n ? '∞' : (Number(unthrottled / dustRw)).toExponential(2)} less`);

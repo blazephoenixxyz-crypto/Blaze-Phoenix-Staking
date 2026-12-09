@@ -7,28 +7,28 @@ import {console2} from "forge-std/console2.sol";
 
 /// @notice Adversarial emission tests: an attacker with capital, time and transaction order of
 ///         their choice. The curve oracle is an independent re-implementation of the documented
-///         closed form from literals (8-year emission: a 120M linear base plus a bonus that halves
-///         every two years, 32M + 16M + 8M + 4M), never `emittedAt` itself.
+///         closed form from literals (8-year emission: a 90M linear base plus a bonus that halves
+///         every two years, 24M + 12M + 6M + 3M), never `emittedAt` itself.
 contract EmissionAttackTest is Base {
-    uint256 internal constant BASE = 120_000_000e18;
-    uint256 internal constant S = 64_000_000e18; // halving series: S - (S >> 4) = 60M bonus
+    uint256 internal constant BASE = 90_000_000e18;
+    uint256 internal constant S = 48_000_000e18; // halving series: S - (S >> 4) = 45M bonus
     uint256 internal constant P = 2 * 365 days;
     uint256 internal constant L = 4 * P;
     uint256 internal constant RB = BASE / L; // base wei/s
     uint256 internal constant RX = (S / 2) / P; // bonus wei/s in the first period
-    uint256 internal constant CAP = 180_000_000e18;
+    uint256 internal constant CAP = 135_000_000e18;
     uint256 internal constant B90 = 10199; // boostByDays(90), pinned in test_BoostCurve
     // Per-period rate (base + (bonus >> p)), written as literals and cross-checked against RB/RX.
-    uint256 internal constant R0 = 983_003_551_496_702_181;
-    uint256 internal constant R1 = 729_325_215_626_585_489;
-    uint256 internal constant R2 = 602_486_047_691_527_143;
-    uint256 internal constant R3 = 539_066_463_723_997_970;
+    uint256 internal constant R0 = 737_252_663_622_526_636;
+    uint256 internal constant R1 = 546_993_911_719_939_117;
+    uint256 internal constant R2 = 451_864_535_768_645_357;
+    uint256 internal constant R3 = 404_299_847_792_998_477;
     // Floor remainders folded into the step that closes each period [derived: (S >> (p+1)) - (RX >> p) * P
     // for the bonus; BASE - RB * L for the base, which falls at the close].
-    uint256 internal constant REM0 = 4_352_000;
-    uint256 internal constant REM1 = 2_176_000;
-    uint256 internal constant REM2 = 1_088_000;
-    uint256 internal constant REM_CLOSE = 142_464_000 + 544_000;
+    uint256 internal constant REM0 = 3_264_000;
+    uint256 internal constant REM1 = 1_632_000;
+    uint256 internal constant REM2 = 32_352_000;
+    uint256 internal constant REM_CLOSE = 43_776_000 + 47_712_000;
 
     uint256 internal t0;
     uint256 internal bn;
@@ -93,11 +93,11 @@ contract EmissionAttackTest is Base {
         for (uint256 i = 0; i < xs.length; i++) {
             assertEq(staking.emittedAt(xs[i]), _curve(xs[i]), "ATK-EMIS: emittedAt departs from the literal curve");
         }
-        // Each two-year period closes on its exact wei: 62M, 46M, 38M less the base's floored share
-        // (35,616,000 wei a period), then exactly 180M at the close.
-        assertEq(staking.emittedAt(t0 + P), 62_000_000e18 - 35_616_000, "ATK-EMIS: period 0 closes off 62M");
-        assertEq(staking.emittedAt(t0 + 2 * P), 108_000_000e18 - 71_232_000, "ATK-EMIS: period 1 closes off 108M");
-        assertEq(staking.emittedAt(t0 + 3 * P), 146_000_000e18 - 106_848_000, "ATK-EMIS: period 2 closes off 146M");
+        // Each two-year period closes on its exact wei: 46.5M, 34.5M, 28.5M less the base's floored share
+        // (10,944,000 wei a period), then exactly 135M at the close.
+        assertEq(staking.emittedAt(t0 + P), 46_500_000e18 - 10_944_000, "ATK-EMIS: period 0 closes off 46.5M");
+        assertEq(staking.emittedAt(t0 + 2 * P), 81_000_000e18 - 21_888_000, "ATK-EMIS: period 1 closes off 81M");
+        assertEq(staking.emittedAt(t0 + 3 * P), 109_500_000e18 - 32_832_000, "ATK-EMIS: period 2 closes off 109.5M");
         assertEq(staking.emittedAt(e), CAP, "ATK-EMIS: the close reads exactly TOTAL_REWARDS");
         // Each turn folds its period's floored-rate remainder into the step that closes it.
         assertEq(staking.emittedAt(t0 + P) - staking.emittedAt(t0 + P - 1), R0 + REM0,
@@ -128,7 +128,7 @@ contract EmissionAttackTest is Base {
         _fund(CAP / 2);
         vm.prank(alice); staking.deposit(30_000_000e18, 90);
         uint256 e = staking.emissionEnd();
-        // 90M funded: the curve passes it in the second period (108M at its close), so the clamp bites there.
+        // 67.5M funded: the curve passes it in the second period (81M at its close), so the clamp bites there.
         uint256[8] memory ts = [t0 + 1, t0 + P - 1, t0 + P, t0 + 2 * P, t0 + 3 * P, e - 1, e, e + 100 * 365 days];
         uint256 paid;
         for (uint256 i = 0; i < ts.length; i++) {
@@ -252,9 +252,9 @@ contract EmissionAttackTest is Base {
         _go(t0 + 100 * 365 days);
         uint256 got = _claim(alice);
         // Alice is the only staker from t0 to the close; her 90-day lock ends at t0 + 90 days, still in
-        // the first period, so xu = R0 * 7,776,000 s = 7,643,835.616438356159456000 BZPX. After it the
+        // the first period, so xu = R0 * 7,776,000 s = 5,732,876.712328767121536 BZPX. After it the
         // window pays her at base weight 10000 while tbe still carries B90: LOCK-STALE =
-        // (180M - xu) * 199 / 10199 = 3,362,964.674215978735588612 BZPX, payout 176,637,035.32578... BZPX.
+        // (135M - xu) * 199 / 10199 = 2,522,223.505661984051653528 BZPX, payout 132,477,776.49433... BZPX.
         uint256 xu = _curve(t0 + 90 days);
         assertEq(xu, R0 * 90 days, "oracle: the unlock falls in the first period");
         uint256 lockStale = (CAP - xu) * (B90 - 10000) / B90;

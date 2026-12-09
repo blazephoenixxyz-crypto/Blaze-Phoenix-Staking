@@ -2,35 +2,35 @@
 pragma solidity 0.8.28;
 
 // =============================================================================================
-//  The 180M emission at its edges, one named test per edge, a sweep over all of them that lists
+//  The 135M emission at its edges, one named test per edge, a sweep over all of them that lists
 //  every miss, and a seeded blind walk.
 //
-//  ORACLE: the schedule as stated, from LITERALS (a 120M base, flat over 8 years, plus 32M, 16M,
-//  8M, 4M of bonus over four 2-year periods), never from the contract's constants. `emittedAt`
+//  ORACLE: the schedule as stated, from LITERALS (a 90M base, flat over 8 years, plus 24M, 12M,
+//  6M, 3M of bonus over four 2-year periods), never from the contract's constants. `emittedAt`
 //  is the thing measured.
 //
-//  Seeded walk: `E180_SEED` (env) picks the seed; without it the walk runs a fixed seed. CI may
-//  run it with any seed and with more steps (`E180_STEPS`); the seed is printed on every run.
+//  Seeded walk: `E135_SEED` (env) picks the seed; without it the walk runs a fixed seed. CI may
+//  run it with any seed and with more steps (`E135_STEPS`); the seed is printed on every run.
 // =============================================================================================
 
 import {console2} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
 
-contract Emission180MEdgesTest is Base {
+contract Emission135MEdgesTest is Base {
     uint256 internal constant START = 1_900_000_000;                   // Base.setUp deploys here
     uint256 internal constant P     = 63_072_000;                      // 2 * 365 days
     uint256 internal constant T     = 252_288_000;                     // 4 * P
-    uint256 internal constant TOTAL = 180_000_000e18;
-    uint256 internal constant BASE_ = 120_000_000e18;
+    uint256 internal constant TOTAL = 135_000_000e18;
+    uint256 internal constant BASE_ = 90_000_000e18;
     uint256 internal constant MIN_W = 1_000e18;
 
     function _bonus(uint256 p) internal pure returns (uint256) {
-        return [uint256(32_000_000e18), 16_000_000e18, 8_000_000e18, 4_000_000e18][p];
+        return [uint256(24_000_000e18), 12_000_000e18, 6_000_000e18, 3_000_000e18][p];
     }
 
-    /// Literal oracle: base at floor(120M / T) a second, each completed period's full bonus, and the
-    /// current period at floor(bonus_p / P) a second; the whole 180M from the close on.
+    /// Literal oracle: base at floor(90M / T) a second, each completed period's full bonus, and the
+    /// current period at floor(bonus_p / P) a second; the whole 135M from the close on.
     function _oracle(uint256 x) internal pure returns (uint256 e) {
         if (x <= START) return 0;
         uint256 dt = x - START;
@@ -45,47 +45,47 @@ contract Emission180MEdgesTest is Base {
     }
 
     // ── time edges ───────────────────────────────────────────────────────────────────────────
-    function test_E180_AtTheStart_NothingIsEmitted() public view {
+    function test_E135_AtTheStart_NothingIsEmitted() public view {
         assertEq(staking.emittedAt(START), 0, "t = 0");
         assertEq(staking.emittedAt(START - 1), 0, "before the start");
     }
-    function test_E180_FirstSecond_IsTheOpeningRate() public view {
-        assertEq(staking.emittedAt(START + 1), 983_003_551_496_702_181, "one second in");
+    function test_E135_FirstSecond_IsTheOpeningRate() public view {
+        assertEq(staking.emittedAt(START + 1), 737_252_663_622_526_636, "one second in");
     }
-    function test_E180_FirstTurn_OneSecondBefore_At_After() public view {
+    function test_E135_FirstTurn_OneSecondBefore_At_After() public view {
         _checkAt(START + P - 1); _checkAt(START + P); _checkAt(START + P + 1);
     }
-    function test_E180_SecondTurn_OneSecondBefore_At_After() public view {
+    function test_E135_SecondTurn_OneSecondBefore_At_After() public view {
         _checkAt(START + 2 * P - 1); _checkAt(START + 2 * P); _checkAt(START + 2 * P + 1);
     }
-    function test_E180_ThirdTurn_OneSecondBefore_At_After() public view {
+    function test_E135_ThirdTurn_OneSecondBefore_At_After() public view {
         _checkAt(START + 3 * P - 1); _checkAt(START + 3 * P); _checkAt(START + 3 * P + 1);
     }
-    function test_E180_OneSecondBeforeTheClose_IsUnderTheBudget() public view {
+    function test_E135_OneSecondBeforeTheClose_IsUnderTheBudget() public view {
         _checkAt(START + T - 1);
         assertLt(staking.emittedAt(START + T - 1), TOTAL, "the budget is reached before the close");
     }
-    function test_E180_AtTheClose_IsExactlyOneHundredEightyMillion() public view {
+    function test_E135_AtTheClose_IsExactlyOneHundredThirtyFiveMillion() public view {
         assertEq(staking.emittedAt(START + T), TOTAL, "t = 8 years");
     }
-    function test_E180_FarAfterTheClose_StaysAtOneHundredEightyMillion() public view {
+    function test_E135_FarAfterTheClose_StaysAtOneHundredThirtyFiveMillion() public view {
         assertEq(staking.emittedAt(START + T + 1), TOTAL, "one second after the close");
         assertEq(staking.emittedAt(START + 100 * T), TOTAL, "800 years later");
         assertEq(staking.emittedAt(type(uint256).max), TOTAL, "the far future");
     }
 
     // ── funding edges ────────────────────────────────────────────────────────────────────────
-    function test_E180_FundingOneWeiBelowTheCap_IsAccepted() public {
+    function test_E135_FundingOneWeiBelowTheCap_IsAccepted() public {
         vm.prank(admin); staking.fundEmission(TOTAL - 1);
         assertEq(staking.totalEmissionFunded(), TOTAL - 1, "one wei below the cap");
     }
-    function test_E180_FundingOneWeiAboveTheCap_IsRefused() public {
+    function test_E135_FundingOneWeiAboveTheCap_IsRefused() public {
         vm.prank(admin);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
         staking.fundEmission(TOTAL + 1);
         assertEq(staking.totalEmissionFunded(), 0, "a refused funding moved the book");
     }
-    function test_E180_FundingInTranches_ReachesTheCap_ThenOneWeiIsRefused() public {
+    function test_E135_FundingInTranches_ReachesTheCap_ThenOneWeiIsRefused() public {
         vm.startPrank(admin);
         staking.fundEmission(1);
         staking.fundEmission(89_999_999e18);
@@ -97,7 +97,7 @@ contract Emission180MEdgesTest is Base {
     }
 
     // ── position edges ───────────────────────────────────────────────────────────────────────
-    function test_E180_DepositThenWithdrawInTheSameBlock_IsRefused_AndReleasesNothing() public {
+    function test_E135_DepositThenWithdrawInTheSameBlock_IsRefused_AndReleasesNothing() public {
         vm.prank(admin); staking.fundEmission(TOTAL);
         vm.warp(START + 10 days);
         vm.prank(alice); staking.deposit(10_000e18, 90);
@@ -108,13 +108,13 @@ contract Emission180MEdgesTest is Base {
         vm.prank(alice); staking.claimRewards();
         assertEq(staking.totalRewardDistributed(), dist, "a zero-length window released emission");
     }
-    function test_E180_TheMaximumLock_IsAcceptedAtTheStart_AndOneDayMoreIsRefused() public {
+    function test_E135_TheMaximumLock_IsAcceptedAtTheStart_AndOneDayMoreIsRefused() public {
         vm.prank(alice); staking.deposit(10_000e18, 2555);
         vm.prank(bob);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockTooLong.selector);
         staking.deposit(10_000e18, 2556);
     }
-    function test_E180_OneWeiOfWeight_IsPaidTheScheduleTimesOneOverMinWeight() public {
+    function test_E135_OneWeiOfWeight_IsPaidTheScheduleTimesOneOverMinWeight() public {
         vm.prank(admin); staking.fundEmission(TOTAL);
         vm.prank(alice); staking.deposit(1, 2555);
         uint256 w = staking.totalBoostedEffective();
@@ -123,7 +123,7 @@ contract Emission180MEdgesTest is Base {
         vm.prank(alice); staking.claimRewards();
         assertEq(staking.totalRewardDistributed(), _oracle(START + 30 days) * w / MIN_W, "the damping");
     }
-    function test_E180_ExactlyMinEmissionWeight_IsPaidTheWholeWindow() public {
+    function test_E135_ExactlyMinEmissionWeight_IsPaidTheWholeWindow() public {
         vm.prank(admin); staking.fundEmission(TOTAL);
         vm.prank(alice); staking.deposit(MIN_W, 90);
         uint256 w = staking.totalBoostedEffective();
@@ -134,7 +134,7 @@ contract Emission180MEdgesTest is Base {
     }
 
     // ── the sweep: every edge above against the oracle, every miss listed ────────────────────
-    function test_E180_Sweep_AllCurveEdges_ListsEveryMiss() public view {
+    function test_E135_Sweep_AllCurveEdges_ListsEveryMiss() public view {
         uint256[20] memory xs = [
             START, START + 1, START + 365 days, START + P - 1, START + P, START + P + 1,
             START + P + 365 days, START + 2 * P - 1, START + 2 * P, START + 2 * P + 1,
@@ -157,10 +157,10 @@ contract Emission180MEdgesTest is Base {
     }
 
     // ── seeded blind walk: deposits, locks, exits, claims and clock jumps ────────────────────
-    function test_E180_SeededWalk_MonotoneCurve_ExactClose_PaidNeverAboveFunded() public {
-        uint256 seed = vm.envOr("E180_SEED", uint256(20261209));
-        uint256 steps = vm.envOr("E180_STEPS", uint256(120));
-        console2.log("E180_SEED", seed);
+    function test_E135_SeededWalk_MonotoneCurve_ExactClose_PaidNeverAboveFunded() public {
+        uint256 seed = vm.envOr("E135_SEED", uint256(20261209));
+        uint256 steps = vm.envOr("E135_STEPS", uint256(120));
+        console2.log("E135_SEED", seed);
         address[3] memory who = [alice, bob, carol];
         uint256 funded;
         uint256 r = uint256(keccak256(abi.encode(seed, "fund")));
@@ -203,7 +203,7 @@ contract Emission180MEdgesTest is Base {
         }
         vm.warp(START + T + 1); vm.roll(block.number + 3);
         for (uint256 k; k < 3; ++k) { vm.prank(who[k]); try staking.claimRewards() {} catch {} }
-        assertEq(staking.emittedAt(staking.emissionEnd()), TOTAL, "E(8 years) is not exactly 180M");
+        assertEq(staking.emittedAt(staking.emissionEnd()), TOTAL, "E(8 years) is not exactly 135M");
         assertLe(staking.totalRewardsPaid(), funded, "paid above funded at the close");
         assertLe(staking.totalRewardsPaid(), staking.totalRewardDistributed(), "paid above distributed");
     }

@@ -11,10 +11,10 @@ import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 ///         during it (weights move only inside a call, and the ghost integrates before each call),
 ///         with the MIN_EMISSION_WEIGHT floor in the denominator.
 contract EmissionShareHandler is Test {
-    // 8-year emission from literals: a 120M linear base plus a bonus that halves every two years
-    // (32M, 16M, 8M, 4M; series S with S - (S >> 4) = 60M).
-    uint256 internal constant BASE = 120_000_000e18;
-    uint256 internal constant S = 64_000_000e18;
+    // 8-year emission from literals: a 90M linear base plus a bonus that halves every two years
+    // (24M, 12M, 6M, 3M; series S with S - (S >> 4) = 45M).
+    uint256 internal constant BASE = 90_000_000e18;
+    uint256 internal constant S = 48_000_000e18;
     uint256 internal constant P = 2 * 365 days;
     uint256 internal constant L = 4 * P;
     uint256 internal constant RB = BASE / L;
@@ -113,7 +113,7 @@ contract EmissionShareInvariantTest is Base {
     function setUp() public override {
         super.setUp();
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         h = new EmissionShareHandler(staking, token);
         targetContract(address(h));
     }

@@ -105,9 +105,9 @@ contract MonteCarloWalkTest is Test {
         staking = new BlazePhoenixStaking(address(token), treasury);
         vm.prank(admin);
         staking.grantRole(keccak256("GUARDIAN_ROLE"), address(this));
-        token.mint(admin, 180_000_000e18);
+        token.mint(admin, 135_000_000e18);
         vm.prank(admin); token.approve(address(staking), type(uint256).max);
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
 
         rng = _seedOf(k, j);
         uint256[] memory nb = new uint256[](4); nb[0] = 1; nb[1] = 2; nb[2] = 100; nb[3] = 200;

@@ -558,32 +558,32 @@ remainder recorded as `totalBadDebt`.
 ### 6.1 Schedule — 8-year emission: a linear base plus a biennial-halving bonus, closed-form O(1)
 
 **One contract, on Base only.** Staking is one deployment of this contract, on Base only, with
-180,000,000 BZPX of emission. Its `TOTAL_REWARDS` cap on `fundEmission` bounds what it can emit:
-no more than 180,000,000 BZPX. Everything in this section describes that one contract.
+135,000,000 BZPX of emission. Its `TOTAL_REWARDS` cap on `fundEmission` bounds what it can emit:
+no more than 135,000,000 BZPX. Everything in this section describes that one contract.
 
 ```
-TOTAL_REWARDS          = 180,000,000 BZPX                     (the fundEmission cap)
-BASE_REWARDS           = 120,000,000 BZPX                     (the linear base, flat over the programme)
-HALVING_SERIES         = 32,000,000 BZPX                     (the series S the bonus is cut from)
+TOTAL_REWARDS          = 135,000,000 BZPX                     (the fundEmission cap)
+BASE_REWARDS           = 90,000,000 BZPX                     (the linear base, flat over the programme)
+HALVING_SERIES         = 48,000,000 BZPX                     (the series S the bonus is cut from)
 HALVING_PERIOD         = 2 × 365 days
 EMISSION_PERIODS       = 4
 EMISSION_LENGTH        = EMISSION_PERIODS × HALVING_PERIOD   (2,920 days: the programme closes after 8 years)
-INITIAL_REWARD_PER_SEC = base rate + first-period bonus rate ≈ 0.9830 BZPX/s   (31M per year)
+INITIAL_REWARD_PER_SEC = base rate + first-period bonus rate ≈ 0.7373 BZPX/s   (23.25M per year)
 ```
 
-The emission has two parts. The **base** is 120M spread evenly over the 8 years, 15M per year,
-and it never changes. The **bonus** is 60M cut into four 2-year periods; period `p` (0-indexed)
-emits `(S / 2) >> p`, so the bonus is 32M, 16M, 8M and 4M (16M, 8M, 4M and 2M per year): it halves
+The emission has two parts. The **base** is 90M spread evenly over the 8 years, 11.25M per year,
+and it never changes. The **bonus** is 45M cut into four 2-year periods; period `p` (0-indexed)
+emits `(S / 2) >> p`, so the bonus is 24M, 12M, 6M and 3M (12M, 6M, 3M and 1.5M per year): it halves
 every two years (biennial halving). Only the bonus halves; the total rate does not. The bonus
-periods sum to 60M **exactly by construction**: `S − (S >> 4) = 64M − 4M = 60M`, and with the base
-`BASE_REWARDS + S − (S >> 4) = 120M + 64M − 4M = 180M = TOTAL_REWARDS`.
+periods sum to 45M **exactly by construction**: `S − (S >> 4) = 48M − 3M = 45M`, and with the base
+`BASE_REWARDS + S − (S >> 4) = 90M + 48M − 3M = 135M = TOTAL_REWARDS`.
 
 | Years | Base per year | Bonus per year | Total per year | Per 2-year period | Cumulative at the end |
 |---|---|---|---|---|---|
-| 1–2 | 15M | 16M | 31M | 62M | 62M |
-| 3–4 | 15M | 8M | 23M | 46M | 108M |
-| 5–6 | 15M | 4M | 19M | 38M | 146M |
-| 7–8 | 15M | 2M | 17M | 34M | 180M |
+| 1–2 | 11.25M | 12M | 23.25M | 46.5M | 46.5M |
+| 3–4 | 11.25M | 6M | 17.25M | 34.5M | 81M |
+| 5–6 | 11.25M | 3M | 14.25M | 28.5M | 109.5M |
+| 7–8 | 11.25M | 1.5M | 12.75M | 25.5M | 135M |
 
 Cumulative emission is a closed form — one division, two shifts, three
 multiplications; no loop, no oracle, no exp/log:
@@ -591,7 +591,7 @@ multiplications; no loop, no oracle, no exp/log:
 ```
 emitted(t) = RB · dt + (S − (S >> p)) + (R0 >> p) · (dt − p·PERIOD),
 dt = t − start,     p = ⌊dt / PERIOD⌋,     RB = BASE_REWARDS / EMISSION_LENGTH,
-R0 = (S / 2) / PERIOD     (clamped at BASE_REWARDS + S − (S >> 4) = 180M from year 8 on)
+R0 = (S / 2) / PERIOD     (clamped at BASE_REWARDS + S − (S >> 4) = 135M from year 8 on)
 ```
 
 The accumulator integrates the **delta** of this curve per window, so every
@@ -600,11 +600,11 @@ skipped windows staying in reserve) carries over unchanged. The curve is
 exposed on-chain as `emittedAt(timestamp)` so anyone can verify it for free.
 
 The programme hard-closes after 4 full periods (8 years) at exactly `TOTAL_REWARDS`, with no
-tail: the bonus steps down at the end of years 2, 4 and 6, and the rate steps from 17M per year
+tail: the bonus steps down at the end of years 2, 4 and 6, and the rate steps from 12.75M per year
 to zero at year 8, and from there real yield (borrow interest) carries on. The per-second rates
-are floored, and the remainders are folded into the curve as upward steps of dust: 4,352,000,
-2,176,000 and 1,088,000 wei of bonus at the three turns, then 544,000 wei of bonus and
-142,464,000 wei of base at the close, so the curve is strictly increasing inside the programme and
+are floored, and the remainders are folded into the curve as upward steps of dust: 3,264,000,
+1,632,000 and 32,352,000 wei of bonus at the three turns, then 47,712,000 wei of bonus and
+43,776,000 wei of base at the close, so the curve is strictly increasing inside the programme and
 reads exactly `TOTAL_REWARDS` at the close, to the wei. What the schedule could not
 distribute (windows with an empty or throttled pool, or frozen by an emergency) is recoverable to
 the treasury via `sweepUndistributedEmission`, pro-protocol, never pro-user, and only
@@ -613,9 +613,9 @@ owes stays in the pot.
 
 Why a base plus a halving bonus: a flat schedule ends abruptly at its full rate, and the
 mercenary-capital exodus at linear cliffs is well documented. A pure halving in four 2-year
-periods would put 96M of the 180M in the first two years and 12M in the last two. The linear base
-holds the first period at 62M and the last at 34M (31/17 ≈ 1.82x), so the schedule is front-loaded
-without being starved at the end, and the close steps down from 17M a year, against 31M a year
+periods would put 72M of the 135M in the first two years and 9M in the last two. The linear base
+holds the first period at 46.5M and the last at 25.5M (23.25/12.75 ≈ 1.82x), so the schedule is front-loaded
+without being starved at the end, and the close steps down from 12.75M a year, against 23.25M a year
 at the opening.
 
 Rewards are distributed pro-rata to `totalBoostedEffective` (stake × boost,
@@ -888,7 +888,7 @@ After deploy, the admin must:
 1. Call `grantRole(keccak256("GUARDIAN_ROLE"), guardian)` to enable
    `pause()` / `declareEmergency()`
 2. Call `fundEmission(amount)` to seed the reward reserve. This is **incremental** — it may be
-   called multiple times, with cumulative funding hard-capped at 180,000,000 BZPX.
+   called multiple times, with cumulative funding hard-capped at 135,000,000 BZPX.
 
 ---
 

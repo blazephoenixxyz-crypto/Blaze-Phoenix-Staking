@@ -4,11 +4,11 @@ pragma solidity 0.8.28;
 // =============================================================================
 //  atq-1111 (staking front) — the 8-year emission, read as an adversary would
 //
-//  ORACLE: the schedule as the docs state it (a 120M linear base over eight years plus a bonus
-//  that halves every two years: 32M, 16M, 8M, 4M per two-year period), written here in the test's
+//  ORACLE: the schedule as the docs state it (a 90M linear base over eight years plus a bonus
+//  that halves every two years: 24M, 12M, 6M, 3M per two-year period), written here in the test's
 //  own integer arithmetic. `emittedAt` is the thing measured, never the yardstick.
 //  TOLERANCES are derived, not chosen:
-//   - curve: the base rate is floor(120M/LEN) and the bonus rate of period p is floor(BONUS_p/HP),
+//   - curve: the base rate is floor(90M/LEN) and the bonus rate of period p is floor(BONUS_p/HP),
 //     so after dt seconds of the programme, inP of them in the current period, the curve sits
 //     below the nominal line by less than dt + inP wei, and never above it;
 //   - accumulator: each `_updateGlobal` step floors reward*WAD/weight once, which strands less
@@ -32,8 +32,8 @@ import {Base} from "../BlazePhoenixStaking.t.sol";
 contract AtqEmissionCurveTest is Base {
     uint256 internal constant HP     = 2 * 365 days;   // one bonus period
     uint256 internal constant LEN    = 4 * HP;         // eight years
-    uint256 internal constant BASE   = 120_000_000e18;
-    uint256 internal constant ALL    = 180_000_000e18;
+    uint256 internal constant BASE   = 90_000_000e18;
+    uint256 internal constant ALL    = 135_000_000e18;
     address internal constant STRANGER = address(0x57A6E);
     uint256 internal start;
     uint256 internal end;
@@ -45,9 +45,9 @@ contract AtqEmissionCurveTest is Base {
         assertEq(end - start, LEN, "eight years");
     }
 
-    /// The bonus of period p (32M, 16M, 8M, 4M).
+    /// The bonus of period p (24M, 12M, 6M, 3M).
     function _bonus(uint256 p) internal pure returns (uint256) {
-        return [uint256(32_000_000e18), 16_000_000e18, 8_000_000e18, 4_000_000e18][p];
+        return [uint256(24_000_000e18), 12_000_000e18, 6_000_000e18, 3_000_000e18][p];
     }
 
     /// The bonus emitted by the periods before p.
@@ -65,7 +65,7 @@ contract AtqEmissionCurveTest is Base {
         return (BASE * dt / LEN + _bonusBefore(p) + _bonus(p) * inP / HP, dt + inP);
     }
 
-    /// The curve to the wei, from the floored literal rates: base floor(120M/LEN) every second,
+    /// The curve to the wei, from the floored literal rates: base floor(90M/LEN) every second,
     /// bonus floor(BONUS_p/HP) in period p; each turn lands exactly on the completed bonus.
     function _exact(uint256 t) internal view returns (uint256) {
         if (t <= start) return 0;
@@ -90,16 +90,16 @@ contract AtqEmissionCurveTest is Base {
             assertEq(staking.emittedAt(turn), rb * k * HP + _bonusBefore(k), "a halving turn is exact");
             assertEq(staking.emittedAt(turn + 1), _exact(turn) + rb + _bonus(k) / HP, "first second of a period");
         }
-        // the turns in wei: 62M, 108M, 146M less the base's floored share (35,616,000 wei a period)
-        assertEq(staking.emittedAt(start + HP), 62_000_000e18 - 35_616_000, "end of period one");
-        assertEq(staking.emittedAt(start + 2 * HP), 108_000_000e18 - 71_232_000, "end of period two");
-        assertEq(staking.emittedAt(start + 3 * HP), 146_000_000e18 - 106_848_000, "end of period three");
+        // the turns in wei: 46.5M, 81M, 109.5M less the base's floored share (10,944,000 wei a period)
+        assertEq(staking.emittedAt(start + HP), 46_500_000e18 - 10_944_000, "end of period one");
+        assertEq(staking.emittedAt(start + 2 * HP), 81_000_000e18 - 21_888_000, "end of period two");
+        assertEq(staking.emittedAt(start + 3 * HP), 109_500_000e18 - 32_832_000, "end of period three");
         assertEq(staking.emittedAt(end - 1), _exact(end - 1), "last second of the programme");
         assertEq(staking.emittedAt(end), ALL, "the end is exact");
         assertEq(staking.emittedAt(end + 1), ALL, "one second after the end");
         assertEq(staking.emittedAt(type(uint256).max), ALL, "the far future");
-        uint256[8] memory table = [uint256(31_000_000e18), 62_000_000e18, 85_000_000e18, 108_000_000e18,
-            127_000_000e18, 146_000_000e18, 163_000_000e18, 180_000_000e18];
+        uint256[8] memory table = [uint256(23_250_000e18), 46_500_000e18, 63_750_000e18, 81_000_000e18,
+            95_250_000e18, 109_500_000e18, 122_250_000e18, 135_000_000e18];
         for (uint256 y = 1; y <= 8; ++y) {
             (uint256 want, uint256 slack) = _nominal(start + y * 365 days);
             assertEq(want, table[y - 1], "oracle: the nominal line departs from the published table");
@@ -120,7 +120,7 @@ contract AtqEmissionCurveTest is Base {
         if (slack == 0) assertEq(ea, na, "off the schedule where no floor applies");
         else assertLt(na - ea, slack, "under the schedule by more than the floor");
         assertLe(ea, eb, "the curve went down");
-        assertLe(eb, ALL, "above 180M");
+        assertLe(eb, ALL, "above 135M");
         // one more second releases exactly its period's rate, plus that period's bonus remainder at
         // the turn that closes it and the base remainder at the end
         uint256 step;
@@ -192,7 +192,7 @@ contract AtqEmissionCurveTest is Base {
         (uint256 headNominal, uint256 headSlack) = _nominal(start + head);
         assertLe(paid, ALL - (headNominal - headSlack), "the staker was paid emission from before the deposit");
         assertGe(swept + headSlack, headNominal, "the emission nobody earned did not reach the treasury");
-        assertLe(paid + swept, ALL, "more than 180M left the contract");
+        assertLe(paid + swept, ALL, "more than 135M left the contract");
         // what stays behind is floor dust only: one floor per update step, one per settle
         assertLe(token.balanceOf(address(staking)), steps * (weight / 1e18 + 2), "value stranded in the contract");
     }

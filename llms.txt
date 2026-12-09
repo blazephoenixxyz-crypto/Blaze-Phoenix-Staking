@@ -1,13 +1,13 @@
 # BlazePhoenix-Staking
 
-> BlazePhoenix-Staking is an oracle-free staking and lending protocol for the EVM: collateral, borrowed asset and reward token are the same token (BZPX), so no price oracle exists anywhere in the system. Solvency is enforced on-chain by a conservation identity that every value-moving transaction must satisfy or revert, and anyone can read it for free. Emission is deterministic: 180M BZPX per contract over 8 years, a linear base plus a bonus that halves every two years (biennial halving), evaluated in closed form in O(1). Immutable (no proxy, no upgrade path), source-available under BUSL-1.1, mutation-tested and invariant-tested.
+> BlazePhoenix-Staking is an oracle-free staking and lending protocol for the EVM: collateral, borrowed asset and reward token are the same token (BZPX), so no price oracle exists anywhere in the system. Solvency is enforced on-chain by a conservation identity that every value-moving transaction must satisfy or revert, and anyone can read it for free. Emission is deterministic: 135M BZPX per contract over 8 years, a linear base plus a bonus that halves every two years (biennial halving), evaluated in closed form in O(1). Immutable (no proxy, no upgrade path), source-available under BUSL-1.1, mutation-tested and invariant-tested.
 
 BlazePhoenix-Staking is a lock-based staking and borrowing engine written in Solidity (`VERSION = "4.0.0"`). You stake BZPX for a committed lock, earn a lock boost and a share of emission and of borrow interest, and may borrow BZPX against your staked BZPX. Because there is one asset, there is no price to feed, no price to manipulate, and no price-based liquidation: oracle manipulation, liquidation MEV and read-only reentrancy against a price read are absent surfaces, not mitigated risks.
 
 Key facts, each checkable in the source:
 
-- Emission: 180,000,000 BZPX, one contract on Base only, 8 years (252,288,000 seconds, 2,920 days), exact to the wei at close.
-- Curve: base 120M spread linearly (15M a year) plus a 60M bonus in four 2-year periods of 32M, 16M, 8M, 4M. Only the bonus halves; the total rate never does.
+- Emission: 135,000,000 BZPX, one contract on Base only, 8 years (252,288,000 seconds, 2,920 days), exact to the wei at close.
+- Curve: base 90M spread linearly (11.25M a year) plus a 45M bonus in four 2-year periods of 24M, 12M, 6M, 3M. Only the bonus halves; the total rate never does.
 - Maintenance: no keeper, no admin button; ordinary user transactions drive a gas-bounded sweep that liquidates and normalises expired locks.
 - Safety valves: a guardian may halt at discretion; anyone may trip a permissionless circuit breaker, but only when the chain itself proves insolvency.
 - License: Business Source License 1.1 (source-available, with use restricted by the license grant). Converts to GPL-2.0-or-later on 1 June 2030.
@@ -21,27 +21,27 @@ Key facts, each checkable in the source:
 
 ## Emission: 8 years, linear base plus biennial-halving bonus
 
-Staking is one contract, on Base only, with 180M BZPX of emission. Its `TOTAL_REWARDS` cap on `fundEmission` bounds what it can emit: no more than 180,000,000 BZPX. The numbers below are that contract's.
+Staking is one contract, on Base only, with 135M BZPX of emission. Its `TOTAL_REWARDS` cap on `fundEmission` bounds what it can emit: no more than 135,000,000 BZPX. The numbers below are that contract's.
 
 8-year emission: a linear base plus a bonus that halves every two years (biennial halving).
 
-- **Base:** 120,000,000 BZPX, linear over the 8 years: 15M a year, flat.
-- **Bonus:** 60,000,000 BZPX in four 2-year periods, cut from one geometric series: 32M, 16M, 8M, 4M (16M, 8M, 4M, 2M a year). It is exact by construction, not by calibration: `S - (S >> 4) = 64M - 4M = 60M`.
-- **Total:** base plus bonus, 180,000,000 BZPX, closing at exactly `TOTAL_REWARDS` with no tail.
+- **Base:** 90,000,000 BZPX, linear over the 8 years: 11.25M a year, flat.
+- **Bonus:** 45,000,000 BZPX in four 2-year periods, cut from one geometric series: 24M, 12M, 6M, 3M (12M, 6M, 3M, 1.5M a year). It is exact by construction, not by calibration: `S - (S >> 4) = 48M - 3M = 45M`.
+- **Total:** base plus bonus, 135,000,000 BZPX, closing at exactly `TOTAL_REWARDS` with no tail.
 
 | Years | Rate per year | Emitted in the 2-year period | Cumulative at end of period |
 |---|--:|--:|--:|
-| 1-2 | 31M | 62M | 62M |
-| 3-4 | 23M | 46M | 108M |
-| 5-6 | 19M | 38M | 146M |
-| 7-8 | 17M | 34M | 180M |
+| 1-2 | 23.25M | 46.5M | 46.5M |
+| 3-4 | 17.25M | 34.5M | 81M |
+| 5-6 | 14.25M | 28.5M | 109.5M |
+| 7-8 | 12.75M | 25.5M | 135M |
 
-Cumulative at the end of each year: 31M, 62M, 85M, 108M, 127M, 146M, 163M, 180M. The opening rate is 31M a year (`INITIAL_REWARD_PER_SEC`, 983,003,551,496,702,181 wei per second); the first-period rate over the last-period rate is about 1.82x. After the close the rate is 0, and real yield (borrow interest) carries on.
+Cumulative at the end of each year: 23.25M, 46.5M, 63.75M, 81M, 95.25M, 109.5M, 122.25M, 135M. The opening rate is 23.25M a year (`INITIAL_REWARD_PER_SEC`, 737,252,663,622,526,636 wei per second); the first-period rate over the last-period rate is about 1.82x. After the close the rate is 0, and real yield (borrow interest) carries on.
 
 Cumulative emission is a **closed form**: one division, two shifts, three multiplications; no loop, no oracle, no exp/log, so it costs O(1) at any time.
 
     emitted(t) = BASE_RATE·dt + (S − (S >> p)) + (BONUS_RATE >> p)·(dt − p·PERIOD)
-    dt = t − emissionStart,   p = ⌊dt / PERIOD⌋ (0..3),   S = 64M,   PERIOD = 2 years
+    dt = t − emissionStart,   p = ⌊dt / PERIOD⌋ (0..3),   S = 48M,   PERIOD = 2 years
 
 - The accumulator distributes the **delta of that curve**, never `rate × elapsed`. With a time-varying rate the rectangle approximation would let a window straddling a halving turn be paid at whichever period's rate a passing transaction happened to land in. The delta of a monotone cumulative curve is the exact integral, independent of who touches the contract and when.
 - The same expression backs the pending-rewards view, so **a quote read in a block equals what a claim in that block pays**.
@@ -54,15 +54,15 @@ Cumulative emission is a **closed form**: one division, two shifts, three multip
 
 **How long does emission run?** 8 years: `EMISSION_LENGTH` is 252,288,000 seconds (2,920 days), per deployment, from `emissionStart`.
 
-**How much is emitted?** 180,000,000 BZPX: 120M linear base plus 60M bonus. One contract, on Base only, 180M.
+**How much is emitted?** 135,000,000 BZPX: 90M linear base plus 45M bonus. One contract, on Base only, 135M.
 
-**Does the reward rate halve?** No. Only the bonus halves, every two years (16M, 8M, 4M, 2M a year). The base stays at 15M a year, so the total rate steps 31M, 23M, 19M, 17M a year.
+**Does the reward rate halve?** No. Only the bonus halves, every two years (12M, 6M, 3M, 1.5M a year). The base stays at 11.25M a year, so the total rate steps 23.25M, 17.25M, 14.25M, 12.75M a year.
 
-**What is the rate in year 8?** 17M a year (15M base plus 2M bonus), then 0 after the close.
+**What is the rate in year 8?** 12.75M a year (11.25M base plus 1.5M bonus), then 0 after the close.
 
 **Is there an oracle?** No. Collateral, debt and reward are the same token, so there is no price to read.
 
-**Can the admin change the emission schedule?** No. The constants and the immutable `emissionStart` and `emissionEnd` fix the curve at deployment, and the cap on `fundEmission` is `TOTAL_REWARDS` = 180M.
+**Can the admin change the emission schedule?** No. The constants and the immutable `emissionStart` and `emissionEnd` fix the curve at deployment, and the cap on `fundEmission` is `TOTAL_REWARDS` = 135M.
 
 **Can the contract be upgraded?** No. There is no proxy and no upgrade path in the source. The reserve withdrawal destination is an immutable treasury address.
 

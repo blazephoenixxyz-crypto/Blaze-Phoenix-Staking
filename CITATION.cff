@@ -16,7 +16,7 @@ abstract: >-
   conservation identity rather than audited after the fact, and is publicly
   verifiable on-chain. Maintenance is fully autonomous, carried by ordinary user
   traffic with bounded gas and no keeper requirement. Emission follows a
-  8-year emission of 180,000,000 tokens from one contract on Base, a linear base plus a bonus that
+  8-year emission of 135,000,000 tokens from one contract on Base, a linear base plus a bonus that
   halves every two years (biennial halving), evaluated in closed form.
 keywords:
   - defi

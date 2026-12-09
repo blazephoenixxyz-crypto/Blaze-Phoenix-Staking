@@ -11,7 +11,7 @@ pragma solidity 0.8.28;
 //  the schedule. A failing case is (batch k, sequence j, action i) and replays with
 //  ECW_BATCH=k ECW_SEQ=j.
 //
-//  ORACLE: the schedule as stated (120M flat over 8 years; 32M, 16M, 8M, 4M over four 2-year
+//  ORACLE: the schedule as stated (90M flat over 8 years; 24M, 12M, 6M, 3M over four 2-year
 //  periods), the throttle (weight / 1_000e18 below the mark) and the reserve cap, in this
 //  file's own arithmetic. The contract's constants are never read to build an expectation.
 //
@@ -29,12 +29,12 @@ contract EmissionCurveWalkTest is Base {
     uint256 internal constant YEAR     = 365 days;
     uint256 internal constant PERIOD   = 63_072_000;
     uint256 internal constant LENGTH   = 252_288_000;
-    uint256 internal constant ALL      = 180_000_000e18;
-    uint256 internal constant BASE     = 120_000_000e18;
+    uint256 internal constant ALL      = 135_000_000e18;
+    uint256 internal constant BASE     = 90_000_000e18;
     uint256 internal constant MIN_W    = 1_000e18;
     uint256 internal constant WAD      = 1e18;
     uint256 internal constant CAP      = 30_000_000e18;
-    uint256 internal constant FLOOR_DUST = 143_008_000;              // 142_464_000 + 544_000 (derived)
+    uint256 internal constant FLOOR_DUST = 91_488_000;              // 43_776_000 + 47_712_000 (derived)
     address internal constant STRANGER = address(0x57A6E);
 
     BlazePhoenixStaking internal s;
@@ -88,10 +88,10 @@ contract EmissionCurveWalkTest is Base {
 
     // ── the literal schedule ────────────────────────────────────────────────────────────────
     function _bonus(uint256 p) internal pure returns (uint256) {
-        if (p == 0) return 32_000_000e18;
-        if (p == 1) return 16_000_000e18;
-        if (p == 2) return 8_000_000e18;
-        return 4_000_000e18;
+        if (p == 0) return 24_000_000e18;
+        if (p == 1) return 12_000_000e18;
+        if (p == 2) return 6_000_000e18;
+        return 3_000_000e18;
     }
     function _oracle(uint256 t) internal view returns (uint256 e) {
         if (t <= start) return 0;
@@ -333,7 +333,7 @@ contract EmissionCurveWalkTest is Base {
             token.approve(address(s), type(uint256).max);
         }
         // One sequence in four is a SCHEDULE sequence: fully funded and staked above the mark in
-        // the opening second, positions never reduced, so the whole 180M has to come out.
+        // the opening second, positions never reduced, so the whole 135M has to come out.
         bool schedule = _draw() % 4 == 0;
         if (schedule) {
             (uint256 tbe, uint256 acc, uint256 res) = _snap();
@@ -360,11 +360,11 @@ contract EmissionCurveWalkTest is Base {
         _poke(j, actions + 1);
         // EC-10  the close: the releases never pass the budget (a stale excess handed back to the
         //        reserve may be released again, so the funding is not their ceiling); a clean,
-        //        fully funded sequence has released the whole 180M to the wei
+        //        fully funded sequence has released the whole 135M to the wei
         if (gross > ALL) _fail("EC-10 released over the budget", j, actions + 1);
         if (schedule && !clean) _fail("EC-10 a schedule sequence was not clean", j, actions + 1);
         if (clean && funded == ALL && schedule) {
-            if (gross != ALL) _fail("EC-10 a clean full sequence did not release 180M", j, actions + 1);
+            if (gross != ALL) _fail("EC-10 a clean full sequence did not release 135M", j, actions + 1);
             ++nCleanFull;
         }
         uint256 residue = s.rewardReserve();

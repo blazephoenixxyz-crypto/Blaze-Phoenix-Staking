@@ -9,7 +9,7 @@ import {EmissionCurveWalkTest} from "./EmissionCurveWalk.t.sol";
 /// EC-7 says the quotes never exceed what the contract holds outside stake and reserve, and the
 /// campaign reports the largest distance between the two: 1,681,405.17 BZPX (on the 90M schedule,
 /// tree 541b97b) at (k, j, i) = (1, 13, 161), the forced close of sequence 13 of batch 1. On the
-/// 180M schedule the replay of the same coordinates measures 3,362,810.35 BZPX, and the pins below
+/// 135M schedule the replay of the same coordinates measures 2,522,107.76 BZPX, and the pins below
 /// are that replay. A number that large must be accounted for, to the wei, before it is called
 /// anything.
 ///
@@ -19,12 +19,12 @@ import {EmissionCurveWalkTest} from "./EmissionCurveWalk.t.sol";
 /// 1.00x from `unlockTime` on (LOCK-STALE). The difference is held by the contract and quoted to
 /// nobody. The first touch settles it through `_settleEmission`: the position is paid its quote,
 /// and the part the lapsed boost never earned moves back to `rewardReserve`, where the treasury
-/// sweep takes it. What is left afterwards is 2,538,118,686 wei, not decomposed further here.
+/// sweep takes it. What is left afterwards is 2,416,962,576 wei, not decomposed further here.
 contract EmissionCurveGapTest is EmissionCurveWalkTest {
-    uint256 internal constant GAP      = 3362810348188179552369319;   // the campaign's maximiser, replayed at 180M
-    uint256 internal constant RETURNED = 3362810348188177014250633;   // back in rewardReserve
-    uint256 internal constant LEFT     = 2538118686;                  // GAP - RETURNED
-    uint256 internal constant QUOTED   = 25328994237348028921369875;  // the lapsed position's quote
+    uint256 internal constant GAP      = 2522107761141135154183116;   // the campaign's maximiser, replayed at 135M
+    uint256 internal constant RETURNED = 2522107761141132737220540;   // back in rewardReserve
+    uint256 internal constant LEFT     = 2416962576;                  // GAP - RETURNED
+    uint256 internal constant QUOTED   = 18996745678011021554411175;  // the lapsed position's quote
 
     function _gap() internal view returns (uint256 gap) {
         uint256 quoted;

@@ -9,8 +9,8 @@ import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 ///         already follows for the other protocol-owned balance.
 ///         The book: the full programme funded and a first year with an empty pool. The schedule
 ///         itself closes at exactly the budget and leaves no tail, so the residue is that year's
-///         scheduled emission, E(start + 365 days) = R0 · 365 days = 31M − 19 984 000 wei
-///         (R0 = ⌊120M / 2920 days⌋ + ⌊32M / 730 days⌋, derived in Python), which has no recipient and stays in
+///         scheduled emission, E(start + 365 days) = R0 · 365 days = 23.25M − 7 104 000 wei
+///         (R0 = ⌊90M / 2920 days⌋ + ⌊24M / 730 days⌋, derived in Python), which has no recipient and stays in
 ///         `rewardReserve` after `emissionEnd`. Then one pure staker and one borrower at the maximum
 ///         ratio left untouched for 32 years. Carol's interest has outgrown what `totalStaked`
 ///         holds, so `totalStaked + protocolReserve < totalDebt`; the residue is what still keeps
@@ -24,7 +24,7 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
 
     function _book(uint256 years_) internal {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.warp(vm.getBlockTimestamp() + 365 days);   // the empty first year: its emission is the residue
         vm.prank(alice);
         staking.deposit(10_000e18, 90);
@@ -50,10 +50,10 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
     }
 
     /// The healthy case is unchanged: with no hidden loss the residue is owed to nobody and leaves,
-    /// all of it: the empty first year's emission, 31M − 19 984 000 wei.
+    /// all of it: the empty first year's emission, 23.25M − 7 104 000 wei.
     function test_SWEEP_residueLeavesFromAHealthyBook() public {
         vm.prank(admin);
-        staking.fundEmission(180_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.warp(vm.getBlockTimestamp() + 365 days);   // the empty first year: its emission is the residue
         vm.prank(alice);
         staking.deposit(10_000e18, 90);
@@ -62,7 +62,7 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
         uint256 t0 = token.balanceOf(treasury);
         vm.prank(admin);
         staking.sweepUndistributedEmission();
-        assertEq(token.balanceOf(treasury) - t0, 30_999_999_999_999_999_980_016_000, "the residue reached the treasury");
+        assertEq(token.balanceOf(treasury) - t0, 23_249_999_999_999_999_992_896_000, "the residue reached the treasury");
         assertTrue(staking.isSolvent(), "the book reads solvent after it");
     }
 

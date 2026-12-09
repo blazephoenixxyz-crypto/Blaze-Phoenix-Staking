@@ -5,26 +5,26 @@ pragma solidity 0.8.28;
 //  The eight-year emission: a linear base plus a bonus that halves every two years.
 //
 //  ORACLE: the schedule as it is stated, written here in the test's own arithmetic and from
-//  LITERALS, never from the contract's constants: 120M spread flat over 8 years (the base), plus
-//  32M, 16M, 8M, 4M over four 2-year periods (the bonus). The oracle sums completed periods from
+//  LITERALS, never from the contract's constants: 90M spread flat over 8 years (the base), plus
+//  24M, 12M, 6M, 3M over four 2-year periods (the bonus). The oracle sums completed periods from
 //  a literal table and divides; the contract shifts one series. `emittedAt` is the thing
 //  measured, never the yardstick.
 //
 //  DERIVED DUST (every figure below is a literal the derivation produces, not a tolerance):
-//    base rate   RB = floor(120M e18 / 252_288_000) = 475_646_879_756_468_797 wei/s
-//                120M e18 - RB * 252_288_000        = 142_464_000 wei   (lands at the close)
-//    bonus rate  R0 = floor(32M e18 / 63_072_000)   = 507_356_671_740_233_384 wei/s
-//                period remainder (32M >> p) e18 - (R0 >> p) * 63_072_000
-//                                                   = 4_352_000 / 2_176_000 / 1_088_000 / 544_000
+//    base rate   RB = floor(90M e18 / 252_288_000) = 356_735_159_817_351_598 wei/s
+//                90M e18 - RB * 252_288_000         = 43_776_000 wei   (lands at the close)
+//    bonus rate  R0 = floor(24M e18 / 63_072_000)   = 380_517_503_805_175_038 wei/s
+//                period remainder (24M >> p) e18 - (R0 >> p) * 63_072_000
+//                                                   = 3_264_000 / 1_632_000 / 32_352_000 / 47_712_000
 //                (each lands at the turn that closes its period)
-//    so a two-year period releases 30M e18 - 35_616_000 wei of base (142_464_000 / 4) plus
-//    its whole bonus, and the last one also takes the base remainder: 62M, 46M, 38M, 34M to
-//    within those literals, and 180M to the wei.
+//    so a two-year period releases 22.5M e18 - 10_944_000 wei of base (43_776_000 / 4) plus
+//    its whole bonus, and the last one also takes the base remainder: 46.5M, 34.5M, 28.5M, 25.5M to
+//    within those literals, and 135M to the wei.
 //
 //  DIMENSIONS x VECTORS x RANGES
 //    time    every biennial turn -1 s / 0 / +1 s, every year mark, the start, the close, after it
 //    weight  one wei / MIN_EMISSION_WEIGHT - 1 / at it / + 1 / the largest a wallet can hold
-//    funding full (180M) / short (62M)
+//    funding full (135M) / short (46.5M)
 //    kinds   literal unit, fuzz against the independent oracle, metamorphic (shifted start,
 //            split settle, permuted depositors), whole-programme walk, quote == execution
 //
@@ -41,11 +41,11 @@ contract EmissionEightYearTest is Base {
     uint256 internal constant YEAR     = 365 days;
     uint256 internal constant PERIOD   = 63_072_000;                  // 2 * 365 days
     uint256 internal constant LENGTH   = 252_288_000;                 // 8 * 365 days
-    uint256 internal constant ALL      = 180_000_000e18;
-    uint256 internal constant BASE     = 120_000_000e18;
-    uint256 internal constant RB       = 475_646_879_756_468_797;
-    uint256 internal constant R0       = 507_356_671_740_233_384;
-    uint256 internal constant BASE_REM = 142_464_000;
+    uint256 internal constant ALL      = 135_000_000e18;
+    uint256 internal constant BASE     = 90_000_000e18;
+    uint256 internal constant RB       = 356_735_159_817_351_598;
+    uint256 internal constant R0       = 380_517_503_805_175_038;
+    uint256 internal constant BASE_REM = 43_776_000;
     uint256 internal constant MIN_W    = 1_000e18;
     uint256 internal constant WAD      = 1e18;
     address internal constant STRANGER = address(0x57A6E);
@@ -61,21 +61,21 @@ contract EmissionEightYearTest is Base {
 
     // ── the literal schedule ──────────────────────────────────────────────────────────────────
     function _bonus(uint256 p) internal pure returns (uint256) {
-        if (p == 0) return 32_000_000e18;
-        if (p == 1) return 16_000_000e18;
-        if (p == 2) return 8_000_000e18;
-        return 4_000_000e18;
+        if (p == 0) return 24_000_000e18;
+        if (p == 1) return 12_000_000e18;
+        if (p == 2) return 6_000_000e18;
+        return 3_000_000e18;
     }
 
     function _bonusRem(uint256 p) internal pure returns (uint256) {
-        if (p == 0) return 4_352_000;
-        if (p == 1) return 2_176_000;
-        if (p == 2) return 1_088_000;
-        return 544_000;
+        if (p == 0) return 3_264_000;
+        if (p == 1) return 1_632_000;
+        if (p == 2) return 32_352_000;
+        return 47_712_000;
     }
 
     /// What the schedule has released `t`: completed bonus periods summed from the table, the
-    /// running period and the base at their floored per-second rates, 180M from the close on.
+    /// running period and the base at their floored per-second rates, 135M from the close on.
     function _oracle(uint256 t) internal view returns (uint256 e) {
         if (t <= start) return 0;
         if (t >= end) return ALL;
@@ -109,11 +109,11 @@ contract EmissionEightYearTest is Base {
     }
 
     // ══ 1. constants ══════════════════════════════════════════════════════════════════════════
-    function test_EmissionConstants_AreEightYearsFourBiennialPeriodsOneHundredEightyMillion() public view {
+    function test_EmissionConstants_AreEightYearsFourBiennialPeriodsOneHundredThirtyFiveMillion() public view {
         assertEq(staking.EMISSION_LENGTH(), 8 * 365 days, "the programme is not eight years");
         assertEq(staking.HALVING_PERIOD(), 2 * 365 days, "the bonus period is not two years");
         assertEq(staking.EMISSION_PERIODS(), 4, "not four bonus periods");
-        assertEq(staking.TOTAL_REWARDS(), ALL, "the budget is not 180M");
+        assertEq(staking.TOTAL_REWARDS(), ALL, "the budget is not 135M");
         assertEq(end - start, LENGTH, "the deployed clock is not eight years");
         assertEq(staking.INITIAL_REWARD_PER_SEC(), RB + R0, "the opening rate is not base + bonus");
         // the literals above are the stated schedule, re-derived here
@@ -125,17 +125,17 @@ contract EmissionEightYearTest is Base {
             assertEq(_bonus(p) - (R0 >> p) * PERIOD, _bonusRem(p), "bonus remainder literal");
             assertEq(_bonus(p) / PERIOD, R0 >> p, "shifting the rate is not flooring the period");
         }
-        assertEq(BASE + _bonus(0) + _bonus(1) + _bonus(2) + _bonus(3), ALL, "base + bonus is not 180M");
+        assertEq(BASE + _bonus(0) + _bonus(1) + _bonus(2) + _bonus(3), ALL, "base + bonus is not 135M");
     }
 
     // ══ 2. the curve, by literal ══════════════════════════════════════════════════════════════
     function test_EmittedAt_IsExactAtEveryBiennialTurnAndOneSecondEitherSide() public view {
         uint256[3][5] memory want = [
-            [uint256(0), 0, 983_003_551_496_702_181],
-            [uint256(61_999_999_016_996_448_463_329_819), 61_999_999_999_999_999_964_384_000, 62_000_000_729_325_215_590_969_489],
-            [uint256(107_999_999_270_674_784_300_006_511), 107_999_999_999_999_999_928_768_000, 108_000_000_602_486_047_620_295_143],
-            [uint256(145_999_999_397_513_952_200_536_857), 145_999_999_999_999_999_893_152_000, 146_000_000_539_066_463_617_149_970],
-            [uint256(179_999_999_460_933_536_132_994_030), 180_000_000_000_000_000_000_000_000, 180_000_000_000_000_000_000_000_000]
+            [uint256(0), 0, 737_252_663_622_526_636],
+            [uint256(46_499_999_262_747_336_363_265_364), 46_499_999_999_999_999_989_056_000, 46_500_000_546_993_911_708_995_117],
+            [uint256(80_999_999_453_006_088_256_540_883), 80_999_999_999_999_999_978_112_000, 81_000_000_451_864_535_746_757_357],
+            [uint256(109_499_999_548_135_464_166_170_643), 109_499_999_999_999_999_967_168_000, 109_500_000_404_299_847_760_166_477],
+            [uint256(134_999_999_595_700_152_115_513_523), 135_000_000_000_000_000_000_000_000, 135_000_000_000_000_000_000_000_000]
         ];
         for (uint256 k; k < 5; ++k) {
             uint256 turn = start + k * PERIOD;
@@ -149,34 +149,37 @@ contract EmissionEightYearTest is Base {
 
     function test_EmittedAt_YearMarksAreTheLiteralTable() public view {
         uint256[8] memory want = [
-            uint256(30_999_999_999_999_999_980_016_000),
-            61_999_999_999_999_999_964_384_000,
-            84_999_999_999_999_999_945_488_000,
-            107_999_999_999_999_999_928_768_000,
-            126_999_999_999_999_999_910_416_000,
-            145_999_999_999_999_999_893_152_000,
-            162_999_999_999_999_999_875_072_000,
-            180_000_000_000_000_000_000_000_000
+            uint256(23_249_999_999_999_999_992_896_000),
+            46_499_999_999_999_999_989_056_000,
+            63_749_999_999_999_999_982_768_000,
+            80_999_999_999_999_999_978_112_000,
+            95_249_999_999_999_999_956_464_000,
+            109_499_999_999_999_999_967_168_000,
+            122_249_999_999_999_999_937_840_000,
+            135_000_000_000_000_000_000_000_000
         ];
-        // 31M, 23M, 19M, 17M a year, two years each
+        // 23.25M, 17.25M, 14.25M, 12.75M a year, two years each
         uint256[8] memory nominal = [
-            uint256(31_000_000e18), 62_000_000e18, 85_000_000e18, 108_000_000e18,
-            127_000_000e18, 146_000_000e18, 163_000_000e18, 180_000_000e18
+            uint256(23_250_000e18), 46_500_000e18, 63_750_000e18, 81_000_000e18,
+            95_250_000e18, 109_500_000e18, 122_250_000e18, 135_000_000e18
         ];
         for (uint256 y = 1; y <= 8; ++y) {
             uint256 got = staking.emittedAt(start + y * YEAR);
             assertEq(got, want[y - 1], "a year mark off the literal table");
             assertLe(got, nominal[y - 1], "a year mark above the stated schedule");
-            assertLe(nominal[y - 1] - got, BASE_REM, "a year mark under the schedule by more than the base remainder");
+            // the shortfall is exact: an eighth of the base remainder a year, plus half the running
+            // period's bonus remainder at a mid-period mark; the close folds both
+            uint256 shortfall = y == 8 ? 0 : (BASE_REM / 8) * y + (y % 2 == 1 ? _bonusRem((y - 1) / 2) / 2 : 0);
+            assertEq(nominal[y - 1] - got, shortfall, "a year mark under the schedule by other than the floors");
         }
     }
 
-    function test_BiennialTotals_Are62_46_38_34Million_AndSumToOneHundredEightyMillionToTheWei() public view {
+    function test_BiennialTotals_Are46p5_34p5_28p5_25p5Million_AndSumToOneHundredThirtyFiveMillionToTheWei() public view {
         uint256[4] memory want = [
-            uint256(61_999_999_999_999_999_964_384_000),
-            45_999_999_999_999_999_964_384_000,
-            37_999_999_999_999_999_964_384_000,
-            34_000_000_000_000_000_106_848_000
+            uint256(46_499_999_999_999_999_989_056_000),
+            34_499_999_999_999_999_989_056_000,
+            28_499_999_999_999_999_989_056_000,
+            25_500_000_000_000_000_032_832_000
         ];
         uint256 sum;
         for (uint256 p; p < 4; ++p) {
@@ -184,22 +187,22 @@ contract EmissionEightYearTest is Base {
             assertEq(d, want[p], "a two-year period off its literal");
             sum += d;
         }
-        // each of the first three is 30M of base less a quarter of the base remainder, plus its whole bonus;
+        // each of the first three is 22.5M of base less a quarter of the base remainder, plus its whole bonus;
         // the last one takes the three quarters back
-        assertEq(want[0], 62_000_000e18 - BASE_REM / 4, "first period");
-        assertEq(want[1], 46_000_000e18 - BASE_REM / 4, "second period");
-        assertEq(want[2], 38_000_000e18 - BASE_REM / 4, "third period");
-        assertEq(want[3], 34_000_000e18 + 3 * (BASE_REM / 4), "last period");
-        assertEq(sum, ALL, "the four periods do not sum to 180M to the wei");
+        assertEq(want[0], 46_500_000e18 - BASE_REM / 4, "first period");
+        assertEq(want[1], 34_500_000e18 - BASE_REM / 4, "second period");
+        assertEq(want[2], 28_500_000e18 - BASE_REM / 4, "third period");
+        assertEq(want[3], 25_500_000e18 + 3 * (BASE_REM / 4), "last period");
+        assertEq(sum, ALL, "the four periods do not sum to 135M to the wei");
     }
 
     function test_TheClose_FoldsEveryFlooredRemainder_AndLandsOnTotalRewardsExactly() public view {
         assertEq(staking.emittedAt(end), staking.TOTAL_REWARDS(), "the close is not the budget");
-        assertEq(staking.emittedAt(end), ALL, "the close is not 180M to the wei");
+        assertEq(staking.emittedAt(end), ALL, "the close is not 135M to the wei");
         assertEq(staking.emittedAt(end + 1), ALL, "one second after the close");
         // the last second pays its rate plus the two remainders the floors left: base and last bonus period
         assertEq(ALL - staking.emittedAt(end - 1), RB + (R0 >> 3) + BASE_REM + _bonusRem(3), "the closing second");
-        assertEq(BASE_REM + _bonusRem(3), 143_008_000, "closing dust literal");
+        assertEq(BASE_REM + _bonusRem(3), 91_488_000, "closing dust literal");
         // and each earlier turn folds exactly its own period's bonus remainder
         for (uint256 k = 1; k < 4; ++k) {
             uint256 turn = start + k * PERIOD;
@@ -220,22 +223,22 @@ contract EmissionEightYearTest is Base {
             assertEq((perSec[p] - RB) / 2, perSec[p + 1] - RB, "the bonus did not halve");
             assertEq(perSec[p] - perSec[p + 1], (R0 >> p) - (R0 >> (p + 1)), "the step between periods is not the bonus alone");
         }
-        // 16M, 8M, 4M, 2M a year of bonus and 15M a year of base, to within one wei a second
-        uint256[4] memory bonusYear = [uint256(16_000_000e18), 8_000_000e18, 4_000_000e18, 2_000_000e18];
+        // 12M, 6M, 3M, 1.5M a year of bonus and 11.25M a year of base, to within one wei a second
+        uint256[4] memory bonusYear = [uint256(12_000_000e18), 6_000_000e18, 3_000_000e18, 1_500_000e18];
         for (uint256 p; p < 4; ++p) {
             uint256 y = (perSec[p] - RB) * YEAR;
             assertLe(y, bonusYear[p], "bonus a year above the statement");
             assertLt(bonusYear[p] - y, YEAR, "bonus a year under the statement by more than the floor");
         }
-        assertLe(RB * YEAR, 15_000_000e18, "base a year above the statement");
-        assertLt(15_000_000e18 - RB * YEAR, YEAR, "base a year under the statement by more than the floor");
+        assertLe(RB * YEAR, 11_250_000e18, "base a year above the statement");
+        assertLt(11_250_000e18 - RB * YEAR, YEAR, "base a year under the statement by more than the floor");
     }
 
     function test_TheTotalRateNeverHalves_TheFirstPeriodIs31Over17OfTheLast() public view {
         uint256 d0 = staking.emittedAt(start + PERIOD);
         uint256 d3 = staking.emittedAt(end) - staking.emittedAt(start + 3 * PERIOD);
-        // 17 * first = 31 * last, less the literal dust of section 2: 17 * 35_616_000 + 31 * 106_848_000
-        assertEq(17 * d0 + 3_917_760_000, 31 * d3, "first : last is not 31 : 17");
+        // 17 * first = 31 * last, less the literal dust of section 2: 17 * 10_944_000 + 31 * 32_832_000
+        assertEq(17 * d0 + 1_203_840_000, 31 * d3, "first : last is not 31 : 17");
         assertLt(d0, 2 * d3, "the first period is twice the last or more");
         for (uint256 p; p < 3; ++p) {
             uint256 a = staking.emittedAt(start + (p + 1) * PERIOD) - staking.emittedAt(start + p * PERIOD);
@@ -271,7 +274,7 @@ contract EmissionEightYearTest is Base {
         assertLe(got, n, "above the exact line");
         if (slack == 0) assertEq(got, n, "off the line where no floor applies");
         else assertLt(n - got, slack, "under the exact line by more than the floors");
-        assertLe(got, ALL, "above 180M");
+        assertLe(got, ALL, "above 135M");
     }
 
     function testFuzz_EmittedAt_RisesEverySecondOfTheProgrammeAndNeverFallsAtTheClose(uint256 a, uint256 b) public view {
@@ -412,7 +415,7 @@ contract EmissionEightYearTest is Base {
         (uint256 w, uint256 released, uint256 window) = _straddle(0, 1);
         assertEq(w, 1, "fixture: weight is not one wei");
         assertEq(released, window / MIN_W, "dust weight was not damped by weight / MIN_EMISSION_WEIGHT");
-        assertEq(released, 2_219, "one wei of weight over these 30 days");
+        assertEq(released, 1_664, "one wei of weight over these 30 days");
     }
 
     function test_WeightOneWeiUnderTheMark_IsDamped() public {
@@ -444,7 +447,7 @@ contract EmissionEightYearTest is Base {
     /// Funded in full and staked from the first second: at every turn, one second either side
     /// and every year mark the book has released exactly what the schedule says, the reserve
     /// holds exactly the rest, and the close leaves nothing to sweep.
-    function test_FullyFundedProgramme_ReleasesTheScheduleAtEveryTurn_AndOneHundredEightyMillionToTheWei() public {
+    function test_FullyFundedProgramme_ReleasesTheScheduleAtEveryTurn_AndOneHundredThirtyFiveMillionToTheWei() public {
         vm.prank(admin);
         staking.fundEmission(ALL);
         vm.prank(alice);
@@ -461,7 +464,7 @@ contract EmissionEightYearTest is Base {
                 assertEq(staking.totalRewardDistributed(), staking.emittedAt(t), "released is not the curve the contract publishes");
             }
         }
-        assertEq(staking.totalRewardDistributed(), ALL, "the programme did not release 180M to the wei");
+        assertEq(staking.totalRewardDistributed(), ALL, "the programme did not release 135M to the wei");
         assertEq(staking.rewardReserve(), 0, "the schedule left a tail in the reserve");
         vm.prank(admin);
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAmount.selector);
@@ -471,7 +474,7 @@ contract EmissionEightYearTest is Base {
     /// Funded with the first period only: the book pays what it holds, stops there, and no later
     /// settle reverts or releases a wei the reserve does not have.
     function test_ShortFundedProgramme_StopsAtTheReserve_AndKeepsSettling() public {
-        uint256 funded = 62_000_000e18;
+        uint256 funded = 46_500_000e18;
         vm.prank(admin);
         staking.fundEmission(funded);
         vm.prank(alice);
@@ -492,7 +495,7 @@ contract EmissionEightYearTest is Base {
     /// lands, never the backlog: here the dry stretch runs across the first turn, and
     /// `fundEmission` alone has to slide the clock.
     function test_EmptyReserve_TheClockSlides_ARefillPaysNoBacklog() public {
-        uint256 first = 1_000_000e18;                      // lasts ~11.8 days at 31M a year
+        uint256 first = 1_000_000e18;                      // lasts ~15.7 days at 23.25M a year
         vm.prank(admin);
         staking.fundEmission(first);
         vm.prank(alice);

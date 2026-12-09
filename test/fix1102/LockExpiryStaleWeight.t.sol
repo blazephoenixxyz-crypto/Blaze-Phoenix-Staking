@@ -25,7 +25,7 @@ contract LapsedLockSplitTest is Base {
     /// `borrower`, carol borrows at t0, so interest (the pure-yield flow) runs over the window.
     /// Nobody touches anything between t0 and the settle, so the denominators hold still.
     function _fixture(bool emission, bool borrower) internal returns (uint256 t0, uint256 tu) {
-        if (emission) { vm.prank(admin); staking.fundEmission(180_000_000e18); }
+        if (emission) { vm.prank(admin); staking.fundEmission(135_000_000e18); }
         uint256 start = staking.emissionStart();
         token.mint(dave, S);
         vm.prank(dave); token.approve(address(staking), type(uint256).max);
@@ -120,7 +120,7 @@ contract LapsedLockSplitTest is Base {
     /// and what dave's weight earned over the tail [tu, t1] (views only; nothing else is touched).
     function _shrinkingBook(bool poke) internal returns (uint256 gainA, uint256 tailD) {
         address q = address(0x51C0);
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         token.mint(dave, S); token.mint(q, 20 * S);
         vm.prank(dave); token.approve(address(staking), type(uint256).max);
         vm.prank(q);    token.approve(address(staking), type(uint256).max);
@@ -192,7 +192,7 @@ contract LockExpiryStaleWeightTest is Base {
     }
 
     function _run(uint256 n, uint256 gap, uint256 tail, bool ideal) internal returns (R memory r) {
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         uint256 t0 = vm.getBlockTimestamp();   // via_ir may re-read TIMESTAMP after a warp
         _mk(committed, STAKE, 2555);
         for (uint256 i = 0; i < n; i++) _mk(_locker(i), STAKE, baseDays + 10 * i);

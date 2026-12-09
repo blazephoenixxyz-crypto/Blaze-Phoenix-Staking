@@ -199,13 +199,13 @@ contract BoundaryEqualityTest is Base {
 
     /// The emission rate is the period's rate one second before the close and zero AT the close.
     /// (`block.timestamp >= emissionEnd` in currentRewardPerSec)
-    /// The last period is period 3: the base rate RB = ⌊120 000 000e18 / (8·365 days)⌋ plus the
-    /// bonus rate halved three times, RX >> 3 with RX = ⌊32 000 000e18 / (2·365 days)⌋, derived
-    /// apart from the contract: 475 646 879 756 468 797 + (507 356 671 740 233 384 >> 3)
-    /// = 475 646 879 756 468 797 + 63 419 583 967 529 173.
+    /// The last period is period 3: the base rate RB = ⌊90 000 000e18 / (8·365 days)⌋ plus the
+    /// bonus rate halved three times, RX >> 3 with RX = ⌊24 000 000e18 / (2·365 days)⌋, derived
+    /// apart from the contract: 356 735 159 817 351 598 + (380 517 503 805 175 038 >> 3)
+    /// = 356 735 159 817 351 598 + 63 419 583 967 529 173.
     function test_RewardRateIsLiveOneSecondBeforeTheCloseAndZeroAtIt() public {
         uint256 end = staking.emissionEnd();
-        uint256 r3 = 539_066_463_723_997_970;
+        uint256 r3 = 404_299_847_792_998_477;
         vm.warp(end - 1);
         assertEq(staking.currentRewardPerSec(), r3, "last second of period 3 pays RB + (RX >> 3)");
         vm.warp(end);

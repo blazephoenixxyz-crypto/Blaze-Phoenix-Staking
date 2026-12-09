@@ -20,11 +20,11 @@ import {Base} from "../BlazePhoenixStaking.t.sol";
 contract ResidueAfterAnExitIsPaidAsDustTest is Base {
     uint256 internal constant START = 1_900_000_000;                   // Base.setUp deploys here
     uint256 internal constant T     = 8 * 31_536_000;                  // EMISSION_LENGTH
-    uint256 internal constant TOTAL = 180_000_000e18;                   // TOTAL_REWARDS
+    uint256 internal constant TOTAL = 135_000_000e18;                   // TOTAL_REWARDS
     uint256 internal constant MIN_W = 1_000e18;                        // MIN_EMISSION_WEIGHT
     // Scheduled over the first 90 days, and over the rest of the programme (schedule matrix).
-    uint256 internal constant FIRST_90_DAYS = 7_643_835_616_438_356_159_456_000;
-    uint256 internal constant AFTER_90_DAYS = 172_356_164_383_561_643_840_544_000;
+    uint256 internal constant FIRST_90_DAYS = 5_732_876_712_328_767_121_536_000;
+    uint256 internal constant AFTER_90_DAYS = 129_267_123_287_671_232_878_464_000;
 
     function setUp() public override {
         super.setUp();
@@ -53,12 +53,12 @@ contract ResidueAfterAnExitIsPaidAsDustTest is Base {
     // ── partial withdraw: the weight crosses the mark downwards ──────────────────────────────
 
     function test_WithdrawDownToOneWei_TheWindowBeforeIsPaidInFull_TheRestIsPaidAsOneWei() public {
-        assertEq(_deliveredAfterWithdrawingDownTo(1, false), 172_356, "floor(X * 1 / 1e21)");
+        assertEq(_deliveredAfterWithdrawingDownTo(1, false), 129_267, "floor(X * 1 / 1e21)");
     }
 
     function test_WithdrawDownToOneWeiBelowTheMark_TheRestIsThrottled() public {
         assertEq(_deliveredAfterWithdrawingDownTo(MIN_W - 1, false),
-            172_356_164_383_561_643_840_371_643, "floor(X * (1e21 - 1) / 1e21)");
+            129_267_123_287_671_232_878_334_732, "floor(X * (1e21 - 1) / 1e21)");
     }
 
     function test_WithdrawDownToTheMark_TheRestIsPaidInFull() public {
@@ -72,7 +72,7 @@ contract ResidueAfterAnExitIsPaidAsDustTest is Base {
     /// @dev Order of calls: a keeper normalising the lock first changes nothing of the above.
     function test_WithdrawDownToOneWeiBelowTheMark_AfterAKeeperPoke_IsTheSameAnswer() public {
         assertEq(_deliveredAfterWithdrawingDownTo(MIN_W - 1, true),
-            172_356_164_383_561_643_840_371_643, "the poke moves no window");
+            129_267_123_287_671_232_878_334_732, "the poke moves no window");
     }
 
     // ── borrow: the effective weight crosses the mark downwards ──────────────────────────────

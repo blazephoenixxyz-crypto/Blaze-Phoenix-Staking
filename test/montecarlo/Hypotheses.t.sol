@@ -7,8 +7,8 @@ pragma solidity 0.8.28;
 //  Each test states one hypothesis of the grid (number of stakers, amounts from dust
 //  to the cap, lock durations, halving and programme boundaries, loss and emergency
 //  exit, the reward-debt rebase) and asserts a named invariant against a closed form
-//  written here from the schedule as documented (8 years: a linear base of 120M, 15M a
-//  year, plus a bonus of 32M, 16M, 8M, 4M over four 2-year periods; 180M in all), never
+//  written here from the schedule as documented (8 years: a linear base of 90M, 11.25M a
+//  year, plus a bonus of 24M, 12M, 6M, 3M over four 2-year periods; 135M in all), never
 //  read back from the contract.
 //
 //  Run: forge test --match-path test/montecarlo/Hypotheses.t.sol -vv
@@ -22,11 +22,11 @@ contract HypothesesTest is Base {
     uint256 internal constant T0 = 1_900_000_000;
     uint256 internal constant P = 63_072_000;                  // 2 * 365 days
     uint256 internal constant L = 4 * P;                       // the programme, 2920 days
-    uint256 internal constant B = 120_000_000e18;              // the linear base
-    uint256 internal constant S = 64_000_000e18;               // the bonus series
-    uint256 internal constant RB = 475_646_879_756_468_797;    // floor(B / L)
-    uint256 internal constant RX = 507_356_671_740_233_384;    // floor((S / 2) / P)
-    uint256 internal constant TOTAL = 180_000_000e18;
+    uint256 internal constant B = 90_000_000e18;              // the linear base
+    uint256 internal constant S = 48_000_000e18;               // the bonus series
+    uint256 internal constant RB = 356_735_159_817_351_598;    // floor(B / L)
+    uint256 internal constant RX = 380_517_503_805_175_038;    // floor((S / 2) / P)
+    uint256 internal constant TOTAL = 135_000_000e18;
     uint256 internal constant MINW = 1_000e18;
     uint256 internal constant CAP = 30_000_000e18;
 
@@ -37,7 +37,7 @@ contract HypothesesTest is Base {
     }
 
     /// The schedule as documented: the base at RB throughout, the bonus at RX >> p in period p
-    /// (p = 0..3) with each completed period booked exactly (S - (S >> p)), closed at 180M.
+    /// (p = 0..3) with each completed period booked exactly (S - (S >> p)), closed at 135M.
     function _closed(uint256 ts) internal pure returns (uint256) {
         if (ts <= T0) return 0;
         uint256 dt = ts - T0;
@@ -53,11 +53,11 @@ contract HypothesesTest is Base {
 
     // ── H1: one staker above MIN weight, eight years, every boundary ±1 s ────
     /// MC-CLOSED with D == 0: a lone staker whose weight is above the damping mark is paid the
-    /// closed form exactly at every halving and programme boundary, and 180M at the close.
+    /// closed form exactly at every halving and programme boundary, and 135M at the close.
     function test_H1_oneStakerAboveMinWeight_distributedEqualsTheClosedFormAtEveryBoundary() public {
         assertEq(RB, B / L, "precondition: RB is the floored base rate");
         assertEq(RX, (S / 2) / P, "precondition: RX is the floored opening bonus rate");
-        assertEq(B + S - (S >> 4), TOTAL, "precondition: base + bonus series close on 180M");
+        assertEq(B + S - (S >> 4), TOTAL, "precondition: base + bonus series close on 135M");
         vm.prank(alice);
         staking.deposit(10_000e18, 90);
         uint256[19] memory at = [
@@ -76,7 +76,7 @@ contract HypothesesTest is Base {
             assertLe(staking.totalRewardDistributed() - paid, DUST, "H1: rounding residue above DUST");
             assertEq(staking.auditInvariants(), 0, "H1: auditInvariants not zero");
         }
-        assertEq(staking.totalRewardDistributed(), TOTAL, "H1: the programme did not close at 180M");
+        assertEq(staking.totalRewardDistributed(), TOTAL, "H1: the programme did not close at 135M");
         assertEq(staking.rewardReserve(), 0, "H1: reserve left after a fully absorbed programme");
     }
 
@@ -167,7 +167,7 @@ contract HypothesesTest is Base {
     /// MC-EMG: in a BREACHED emergency (the pot below the positive equity it owes) every exit is
     /// the pro-rata haircut `principal * pot / E` (H-05), never more; no exit pays above the
     /// position, and the exits never exceed the backing at entry. The loss is sized so the
-    /// haircut engages: with the 180M emission funded, a 30% loss leaves the pot far above E.
+    /// haircut engages: with the 135M emission funded, a 30% loss leaves the pot far above E.
     function test_H5_lossThenBreaker_everyEmergencyExitIsBoundedByThePositionAndTheBacking() public {
         address[10] memory who = [alice, bob, carol, keeper, address(0x51), address(0x52), address(0x53), address(0x54), address(0x55), address(0x56)];
         for (uint256 i = 4; i < 10; i++) _fund(who[i]);

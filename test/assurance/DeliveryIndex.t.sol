@@ -6,22 +6,22 @@ pragma solidity 0.8.28;
 //
 //  Delivery = `totalRewardDistributed`; whatever is not delivered stays in `rewardReserve`
 //  (and reaches the treasury through `sweepUndistributedEmission`). The literals below are
-//  derived independently of the contract, from the published schedule (a 120M base, linear over
-//  8 years, plus a 60M bonus paid 32M, 16M, 8M, 4M over four 2-year periods), evaluated in Python
+//  derived independently of the contract, from the published schedule (a 90M base, linear over
+//  8 years, plus a 45M bonus paid 24M, 12M, 6M, 3M over four 2-year periods), evaluated in Python
 //  as a walk over the periods at their floored rates, not read back from the contract:
 //    PERIOD = 2·365 days = 63 072 000 s, 4 periods, the close at 2920 days,
-//    R0 = ⌊120M / 2920 days⌋ + ⌊32M / PERIOD⌋ = 983 003 551 496 702 181 wei/s (the period-0 rate),
-//    end-of-programme emission E_end = 180 000 000e18 = the whole budget: no tail,
-//    one year at R0 = R0 · 365 days = 31M − 19 984 000 wei (the floor of R0, not a round 31M),
-//    E(start + 730 days) = R0 · 730 days + 4 352 000 wei (the period-0 bonus remainder, paid in the
-//    first turn second) = 62M − 35 616 000 wei.
+//    R0 = ⌊90M / 2920 days⌋ + ⌊24M / PERIOD⌋ = 737 252 663 622 526 636 wei/s (the period-0 rate),
+//    end-of-programme emission E_end = 135 000 000e18 = the whole budget: no tail,
+//    one year at R0 = R0 · 365 days = 23.25M − 7 104 000 wei (the floor of R0, not a round 23.25M),
+//    E(start + 730 days) = R0 · 730 days + 3 264 000 wei (the period-0 bonus remainder, paid in the
+//    first turn second) = 46.5M − 10 944 000 wei.
 //
 //  What each test measures:
 //    full pool, start to end         -> delivery = E_end; the reserve ends at zero and the sweep
 //                                       has nothing to send (Staking__ZeroAmount)
 //    empty pool in the first year    -> delivery = E_end − one year at R0
-//    a single 1-wei position         -> delivery = E_end · 1 / 1e21 = 180 000 wei (the MIN_EMISSION_WEIGHT throttle)
-//    empty pool for the whole programme -> the sweep sends all 180 000 000e18 to the treasury
+//    a single 1-wei position         -> delivery = E_end · 1 / 1e21 = 135 000 wei (the MIN_EMISSION_WEIGHT throttle)
+//    empty pool for the whole programme -> the sweep sends all 135 000 000e18 to the treasury
 //    under-funded window (10M)       -> pays what exists and stops (reserve clamp)
 //    lone lock left untouched past its unlockTime -> delivery = E(unlock) + (E_end − E(unlock)) · 1.00x/1.25x;
 //                                       the rest of its own boost stays in the reserve
@@ -35,11 +35,11 @@ import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 
 contract EmissionDeliveryIndexTest is Base {
-    uint256 internal constant E_END             = 180_000_000e18;                          // 120M + 32M + 16M + 8M + 4M
-    uint256 internal constant ONE_YEAR_AT_R0    = 30_999_999_999_999_999_980_016_000;      // 31M − 19 984 000 wei
-    uint256 internal constant AFTER_EMPTY_YEAR  = 149_000_000_000_000_000_019_984_000;      // E_END − ONE_YEAR_AT_R0
-    uint256 internal constant ONE_WEI_DELIVERED = 180_000;                                 // ⌊E_END / 1e21⌋
-    uint256 internal constant E_AT_UNLOCK       = 61_999_999_999_999_999_964_384_000;      // E(start + 730 days), the first turn
+    uint256 internal constant E_END             = 135_000_000e18;                          // 90M + 24M + 12M + 6M + 3M
+    uint256 internal constant ONE_YEAR_AT_R0    = 23_249_999_999_999_999_992_896_000;      // 23.25M − 7 104 000 wei
+    uint256 internal constant AFTER_EMPTY_YEAR  = 111_750_000_000_000_000_007_104_000;      // E_END − ONE_YEAR_AT_R0
+    uint256 internal constant ONE_WEI_DELIVERED = 135_000;                                 // ⌊E_END / 1e21⌋
+    uint256 internal constant E_AT_UNLOCK       = 46_499_999_999_999_999_989_056_000;      // E(start + 730 days), the first turn
     uint256 internal constant DUST              = 1e10;                                    // CONSERVATION_DUST
 
     /// @dev What any transaction's lock window does once `who`'s commitment has elapsed.
@@ -52,7 +52,7 @@ contract EmissionDeliveryIndexTest is Base {
     /// nothing is left in the reserve, and the sweep is refused for want of a residue.
     function test_FullPoolReceivesTheWholeSchedule() public {
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         _normaliseAt(alice, block.timestamp + 730 days);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
 
@@ -67,7 +67,7 @@ contract EmissionDeliveryIndexTest is Base {
 
     function test_EmptyFirstYearStaysInTheReserve() public {
         vm.warp(block.timestamp + 365 days);                    // first year with an empty pool
-        vm.prank(admin); staking.fundEmission(180_000_000e18);  // settles before funding: tbe == 0
+        vm.prank(admin); staking.fundEmission(135_000_000e18);  // settles before funding: tbe == 0
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
         _normaliseAt(alice, block.timestamp + 730 days);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
@@ -80,7 +80,7 @@ contract EmissionDeliveryIndexTest is Base {
 
     function test_OneWeiCannotCaptureTheSchedule() public {
         vm.prank(alice); staking.deposit(1, 730);                // tbe = 1 wei
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
 
         vm.prank(alice); staking.claimRewards();
@@ -110,27 +110,27 @@ contract EmissionDeliveryIndexTest is Base {
     /// same book takes the whole schedule.
     function test_LOCKSTALE_documents_aLoneLapsedLockLeftUntouchedLeavesItsBoostInTheReserve() public {
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
 
         vm.prank(alice); staking.claimRewards();
 
         uint256 delivered = E_AT_UNLOCK + (E_END - E_AT_UNLOCK) * 10_000 / 12_500;
-        assertEq(delivered, 156_399_999_999_999_999_992_876_800, "derivation");
+        assertEq(delivered, 117_299_999_999_999_999_997_811_200, "derivation");
         assertApproxEqAbs(staking.totalRewardDistributed(), delivered, DUST,
                           "the boost is paid up to unlockTime and the base after it");
-        assertEq(staking.rewardReserve(), 180_000_000e18 - staking.totalRewardDistributed(),
+        assertEq(staking.rewardReserve(), 135_000_000e18 - staking.totalRewardDistributed(),
                  "what was not paid stays in the reserve");
     }
 
     function test_EmptyProgrammeSweepsTheWholeBudgetToTreasury() public {
-        vm.prank(admin); staking.fundEmission(180_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
         uint256 before = token.balanceOf(treasury);
 
         vm.prank(admin); staking.sweepUndistributedEmission();
 
-        assertEq(token.balanceOf(treasury) - before, 180_000_000e18, "with no positions, everything goes to the treasury");
+        assertEq(token.balanceOf(treasury) - before, 135_000_000e18, "with no positions, everything goes to the treasury");
         assertEq(staking.totalRewardDistributed(), 0, "nothing delivered");
     }
 }
