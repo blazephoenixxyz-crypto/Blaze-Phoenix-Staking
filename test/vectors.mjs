@@ -94,8 +94,14 @@ console.log('\n── V2 :: first-depositor and dust-weight inflation ───�
   const unthrottled = R0 * (30n * DAY)   /* R0 x 30 days */;
   console.log(`     unthrottled, that solitary window would have been worth ${fmt(unthrottled)}`);
   console.log(`     dust actually captured ${dustRw} wei — a factor of ${dustRw === 0n ? '∞' : (Number(unthrottled / dustRw)).toExponential(2)} less`);
-  check(dustRw * 1_000_000_000_000n < unthrottled, 'V2: a dust position captures a negligible fraction of the schedule',
-        `dust took ${fmt(dustRw)} of a ${fmt(unthrottled)} window`);
+  // Exact, derived apart from the contract: 1 wei at the maximum lock weighs floor(1 x 27 500 / 10 000)
+  // = 2 wei (boost 1 + 0.075 d/365 + 0.025 (d/365)^2 at d = 2555), so the solitary window is damped by
+  // 2 / MIN_EMISSION_WEIGHT (1 000e18); the whale's window adds less than 1 wei to a 2-wei share,
+  // which the floors drop.
+  const dustWeight = (1n * 27_500n) / 10_000n;
+  const dampedSolo = (unthrottled * dustWeight) / (1_000n * 10n ** 18n);
+  check(dustRw === dampedSolo, 'V2: a dust position captures exactly its damped share of the solitary window',
+        `dust took ${dustRw} wei, the damped share is ${dampedSolo} wei of a ${fmt(unthrottled)} window`);
   check(await solvent(staking) === true, 'V2: solvency intact');
 }
 
