@@ -224,6 +224,15 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   liquidated, carries a loss that is not in U; the withdrawal does not hold it back, and the
   liquidation that records it is open to anyone. After a period with no activity U is large, so a
   withdrawal pays less, or nothing, until the book is touched.
+- **The overdraw-aware read of `owed` costs gas on every guarded transaction.** `_owed()` counts
+  the protocol reserve net of `stakedOverdraw`, so the read of a book whose reserve covers an open
+  overdraw is not a breach anyone can trip. That is one more storage read per `_owed()`: measured
+  per transaction, +134 to +138 gas on a deposit, claim, withdraw, first borrow or liquidation of a
+  stake-only or distressed book, +402 on a book with debt (three reads), 0 on a repay, and +2,134
+  to +2,402 on a view called cold as its own transaction (a view read by `eth_call` pays nothing).
+  The runtime grows by 22 bytes. No form that reads the same answer costs less.
+  Documented in `src/BlazePhoenixStaking.sol` (`_owed`) and
+  `test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol`.
 
 ## Out of scope
 
