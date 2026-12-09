@@ -104,10 +104,11 @@ contract EmissionDeliveryIndexTest is Base {
     /// alice is the whole book, so the emission up to unlockTime (period 0 up to its turn second,
     /// E_AT_UNLOCK) is hers at 1.25x and the rest of the programme is priced at 1.00x of the 1.25x
     /// weight that still sits in the denominator. Delivery = E_AT_UNLOCK + (E_END − E_AT_UNLOCK) ·
-    /// 10 000 / 12 500 = 156 400 000e18 − 7 123 200 wei; the accumulator's per-share dust moves it by a
-    /// few wei. The other 0.25/1.25 of the second part (23 600 000e18 + 7 123 200 wei) is not paid to
-    /// anyone: it stays in the reserve for the sweep. Normalised at unlockTime (the first test) the
-    /// same book takes the whole schedule.
+    /// 10 000 / 12 500 = 117 300 000e18 − 2 188 800 wei. The book is alice's 1.25x weight alone, so
+    /// the accumulator moves once, by E_END · 1e18 / 1 250 000e18 = 108e18 with no remainder, and
+    /// the window earns E_END to the wei; the split is one floor over it. The other 0.25/1.25 of the
+    /// second part (17 700 000e18 + 2 188 800 wei) is not paid to anyone: it stays in the reserve for
+    /// the sweep. Normalised at unlockTime (the first test) the same book takes the whole schedule.
     function test_LOCKSTALE_documents_aLoneLapsedLockLeftUntouchedLeavesItsBoostInTheReserve() public {
         vm.prank(alice); staking.deposit(1_000_000e18, 730);
         vm.prank(admin); staking.fundEmission(135_000_000e18);
@@ -115,10 +116,10 @@ contract EmissionDeliveryIndexTest is Base {
 
         vm.prank(alice); staking.claimRewards();
 
-        uint256 delivered = E_AT_UNLOCK + (E_END - E_AT_UNLOCK) * 10_000 / 12_500;
-        assertEq(delivered, 117_299_999_999_999_999_997_811_200, "derivation");
-        assertApproxEqAbs(staking.totalRewardDistributed(), delivered, DUST,
-                          "the boost is paid up to unlockTime and the base after it");
+        // the window earned E_END (one exact accumulator step); one floor splits it at unlockTime
+        uint256 delivered = E_END * (12_500 * E_AT_UNLOCK + 10_000 * (E_END - E_AT_UNLOCK)) / (12_500 * E_END);
+        assertEq(staking.totalRewardDistributed(), delivered,
+                 "the boost is paid up to unlockTime and the base after it, to the wei");
         assertEq(staking.rewardReserve(), 135_000_000e18 - staking.totalRewardDistributed(),
                  "what was not paid stays in the reserve");
     }

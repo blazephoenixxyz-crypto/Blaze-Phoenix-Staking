@@ -248,6 +248,19 @@ M = [
       old="    uint256 private constant HALVING_SERIES         = 48_000_000e18;",
       new="    uint256 private constant HALVING_SERIES         = 49_000_000e18; // MUTANT",
       teste="test_Dim13_EmissionCurveHalvingAnchors"),
+# Wei granularity: the two entries above move the series by 1M; these move a rate by a few wei.
+# 16 * HALVING_PERIOD lifts BONUS_REWARD_PER_SEC by 8 wei (so R0 >> p moves by 8/4/2/1 wei) and
+# EMISSION_LENGTH lifts BASE_REWARD_PER_SEC by 1 wei; the opening-rate literals see both.
+ dict(nome="emission: the halving series moves by 16 periods of wei (HALVING_SERIES + 16 * 63_072_000, the opening bonus rate +8 wei)",
+      f=F,
+      old="    uint256 private constant HALVING_SERIES         = 48_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 48_000_000e18 + 16 * 63_072_000; // MUTANT",
+      teste="test_E135_FirstSecond_IsTheOpeningRate"),
+ dict(nome="emission: the base budget moves by one wei a second (BASE_REWARDS + 252_288_000, the base rate +1 wei)",
+      f=F,
+      old="    uint256 private constant BASE_REWARDS           = 90_000_000e18;",
+      new="    uint256 private constant BASE_REWARDS           = 90_000_000e18 + 252_288_000; // MUTANT",
+      teste="test_EmissionConstants_AreEightYearsFourBiennialPeriodsOneHundredThirtyFiveMillion"),
  # ── value constants, one deterministic killer each (never a fuzz case) ───────────────────────
  # CONSERVATION_DUST is deliberately left unpaired: no deterministic test is known to fail when it
  # moves, and a pair whose killer does not exist would certify nothing.

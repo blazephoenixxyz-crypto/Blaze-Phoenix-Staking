@@ -202,7 +202,7 @@ contract BoundaryEqualityTest is Base {
     /// The last period is period 3: the base rate RB = ⌊90 000 000e18 / (8·365 days)⌋ plus the
     /// bonus rate halved three times, RX >> 3 with RX = ⌊24 000 000e18 / (2·365 days)⌋, derived
     /// apart from the contract: 356 735 159 817 351 598 + (380 517 503 805 175 038 >> 3)
-    /// = 356 735 159 817 351 598 + 63 419 583 967 529 173.
+    /// = 356 735 159 817 351 598 + 47 564 687 975 646 879.
     function test_RewardRateIsLiveOneSecondBeforeTheCloseAndZeroAtIt() public {
         uint256 end = staking.emissionEnd();
         uint256 r3 = 404_299_847_792_998_477;
