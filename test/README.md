@@ -116,7 +116,7 @@ regenerates the results section of `docs/MONTE_CARLO.md`.
 
 `EmissionCurveWalk.t.sol` is campaign 2 (`docs/MONTE_CARLO_EMISSION.md`): a blind walk over the
 emission alone, with no debt in the book, so every settle is compared wei for wei with the schedule
-written from literals (a linear base of 60M over 8 years plus a bonus of 16M, 8M, 4M and 2M over
+written from literals (a linear base of 120M over 8 years plus a bonus of 32M, 16M, 8M and 4M over
 four 2-year periods). Its seeds derive from the commit that introduced the schedule; it asserts
 EC-1..EC-10 after every action. In the suite it runs batch 0, sequences 0..2, 60 actions; the
 campaign runs with `ECW_BATCHES`, `ECW_SEQS`, `ECW_ACTIONS`, and `ECW_BATCH=k ECW_SEQ=j` replays

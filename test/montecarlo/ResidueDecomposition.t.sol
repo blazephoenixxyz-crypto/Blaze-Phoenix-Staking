@@ -190,7 +190,8 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         lhsHigh = lhs > rhs;
     }
 
-    /// The maximiser of R in docs/MONTE_CARLO.md: (k=6, j=10, i=144), R = 54,901,398,773,243,618,847,130,956.
+    /// The maximiser of R in docs/MONTE_CARLO.md: (k=6, j=10, i=144), R = 54,901,398,773,243,618,847,130,956 on
+    /// the 90M schedule (tree 541b97b); replayed on the 180M schedule, R = 109,802,104,983,869,741,648,956,381.
     /// One emergency exit (i=144) inside a breached emergency, paid in full, and one holder left.
     /// R = the exiter's forfeited emission + the live holder's pure yield + the live holder's
     /// stale-weight excess (emission and pure) + a rest pinned as a literal, not decomposed further.
@@ -212,8 +213,8 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         uint256 explained = forfeitEmission + forfeitPure + sumP + L.distDown;
         console2.log("R - explained (abs, R above)", uint256(R) > explained ? uint256(R) - explained : explained - uint256(R), uint256(R) >= explained);
 
-        // the campaign's number, byte for byte
-        assertEq(uint256(R), 54901398773243618847130956, "R of (6,10,144) as docs/MONTE_CARLO.md reports it");
+        // the replay of the campaign's case on the 180M schedule, byte for byte
+        assertEq(uint256(R), 109802104983869741648956381, "R of (6,10,144), replayed on the 180M schedule");
         assertEq(nActors, 3, "three stakers drawn");
         assertEq(nExits, 1, "one emergency exit");
         assertGt(lossInjected, 0, "a breached emergency: the injected loss stands");
@@ -242,7 +243,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         // 4) R = forfeit + live pure yield + live stale excess + rest; the rest is below DUST and
         //    not decomposed further
         assertGe(uint256(R), explained, "rounding is pro-protocol: never below the explained sum");
-        assertEq(uint256(R) - explained, 26494901, "rest of R, below DUST, not decomposed further");
+        assertEq(uint256(R) - explained, 39740921, "rest of R, below DUST, not decomposed further");
         assertGe(staking.owed(), uint256(R), "owed() reads high by R: counted with no position to claim it");
     }
 

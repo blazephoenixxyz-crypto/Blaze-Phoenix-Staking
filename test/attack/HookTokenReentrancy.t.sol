@@ -63,10 +63,10 @@ contract HookTokenReentrancyTest is Test {
         token = new HookToken();
         vm.prank(admin);
         staking = new BlazePhoenixStaking(address(token), treasury);
-        token.mint(admin, 90_000_000e18); token.mint(alice, 10_000_000e18);
+        token.mint(admin, 180_000_000e18); token.mint(alice, 10_000_000e18);
         vm.prank(admin); token.approve(address(staking), type(uint256).max);
         vm.prank(alice); token.approve(address(staking), type(uint256).max);
-        vm.prank(admin); staking.fundEmission(90_000_000e18);
+        vm.prank(admin); staking.fundEmission(180_000_000e18);
     }
 
     function _doors() internal view returns (bytes[] memory c) {

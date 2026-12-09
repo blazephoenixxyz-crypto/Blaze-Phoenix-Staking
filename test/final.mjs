@@ -21,19 +21,19 @@ const DAY = 86400n, YEAR = 365n * DAY;
 const MAX_UINT = (1n << 256n) - 1n;
 const WAD = 10n ** 18n;
 // 8-year emission, written from the design literals (never from the contract's constants):
-// a linear base of 60M over 8 years plus a bonus that halves every two years (biennial
-// halving), 16M / 8M / 4M / 2M per 2-year period; 60M + 30M = 90M, then the rate is 0.
+// a linear base of 120M over 8 years plus a bonus that halves every two years (biennial
+// halving), 32M / 16M / 8M / 4M per 2-year period; 120M + 60M = 180M, then the rate is 0.
 // Each segment streams at floor(amount / length); a closed bonus period counts its full
-// literal amount and the programme closes on exactly 90M. R0 is the period-0 total rate
+// literal amount and the programme closes on exactly 180M. R0 is the period-0 total rate
 // (base + first bonus); every empty-window arm below sits inside period 0, linear at R0.
-const TOTAL_EMISSION   = 90_000_000n * WAD;      // TOTAL_REWARDS, the fundEmission cap
-const BASE_EMISSION    = 60_000_000n * WAD;      // linear over the whole programme
-const BONUS_BY_PERIOD  = [16_000_000n, 8_000_000n, 4_000_000n, 2_000_000n].map((m) => m * WAD);
+const TOTAL_EMISSION   = 180_000_000n * WAD;     // TOTAL_REWARDS, the fundEmission cap
+const BASE_EMISSION    = 120_000_000n * WAD;     // linear over the whole programme
+const BONUS_BY_PERIOD  = [32_000_000n, 16_000_000n, 8_000_000n, 4_000_000n].map((m) => m * WAD);
 const HALVING_PERIOD   = 2n * YEAR;
 const EMISSION_LENGTH  = 8n * YEAR;
 if (BASE_EMISSION + BONUS_BY_PERIOD.reduce((a, b) => a + b, 0n) !== TOTAL_EMISSION ||
     BigInt(BONUS_BY_PERIOD.length) * HALVING_PERIOD !== EMISSION_LENGTH)
-  throw new Error('oracle literals do not close on 90M over 8 years');
+  throw new Error('oracle literals do not close on 180M over 8 years');
 const BASE_RATE = BASE_EMISSION / EMISSION_LENGTH;
 const R0 = BASE_RATE + BONUS_BY_PERIOD[0] / HALVING_PERIOD;
 const emittedAt = (dt) => {                       // dt: seconds since emissionStart
@@ -95,7 +95,7 @@ async function world({ fundAll = true, actors = 6 } = {}) {
     await token.send(u, 'approve', [S, MAX_UINT]);
   }
   await staking.send(admin, 'grantRole', [ethers.id('GUARDIAN_ROLE'), guardian.hex]);
-  if (fundAll) await staking.send(admin, 'fundEmission', [E18(90_000_000)]);
+  if (fundAll) await staking.send(admin, 'fundEmission', [E18(180_000_000)]);
   const t0 = chain.time;
   return { chain, token, staking, admin, treasury, guardian, users, t0 };
 }
@@ -762,15 +762,15 @@ async function mockScenarios() {
   {
     const w = await world({ fundAll: false });
     const { staking, admin } = w;
-    const a = await staking.send(admin, 'fundEmission', [E18(60_000_000)]);
-    const b = await staking.send(admin, 'fundEmission', [E18(30_000_000)]);
+    const a = await staking.send(admin, 'fundEmission', [E18(120_000_000)]);
+    const b = await staking.send(admin, 'fundEmission', [E18(60_000_000)]);
     const c = await staking.send(admin, 'fundEmission', [1n]);
     check(a.ok && b.ok, 'MOCK: emission funds incrementally up to the cap');
     check(!c.ok && c.revert === 'Staking__CapExceeded', 'MOCK: funding past TOTAL_REWARDS reverts',
           `got ${c.revert}`);
     const funded = BigInt(await staking.call('totalEmissionFunded'));
     const reserve = BigInt(await staking.call('rewardReserve'));
-    check(funded === E18(90_000_000) && reserve === funded,
+    check(funded === E18(180_000_000) && reserve === funded,
           'MOCK: totalEmissionFunded == rewardReserve before any accrual',
           `funded=${fmt(funded)} reserve=${fmt(reserve)}`);
     const z = await staking.send(admin, 'fundEmission', [0n]);

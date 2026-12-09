@@ -7,9 +7,11 @@ import {EmissionCurveWalkTest} from "./EmissionCurveWalk.t.sol";
 ///         and taken apart.
 ///
 /// EC-7 says the quotes never exceed what the contract holds outside stake and reserve, and the
-/// campaign reports the largest distance between the two: 1,681,405.17 BZPX at
-/// (k, j, i) = (1, 13, 161), the forced close of sequence 13 of batch 1. A number that large must
-/// be accounted for, to the wei, before it is called anything.
+/// campaign reports the largest distance between the two: 1,681,405.17 BZPX (on the 90M schedule,
+/// tree 541b97b) at (k, j, i) = (1, 13, 161), the forced close of sequence 13 of batch 1. On the
+/// 180M schedule the replay of the same coordinates measures 3,362,810.35 BZPX, and the pins below
+/// are that replay. A number that large must be accounted for, to the wei, before it is called
+/// anything.
 ///
 /// It is the stale boost of ONE lapsed lock. A lock that lapses keeps its boosted weight in the
 /// denominator until the position is touched, so the windows after its `unlockTime` are booked on
@@ -17,12 +19,12 @@ import {EmissionCurveWalkTest} from "./EmissionCurveWalk.t.sol";
 /// 1.00x from `unlockTime` on (LOCK-STALE). The difference is held by the contract and quoted to
 /// nobody. The first touch settles it through `_settleEmission`: the position is paid its quote,
 /// and the part the lapsed boost never earned moves back to `rewardReserve`, where the treasury
-/// sweep takes it. What is left afterwards is 2,514,327,281 wei, not decomposed further here.
+/// sweep takes it. What is left afterwards is 2,538,118,686 wei, not decomposed further here.
 contract EmissionCurveGapTest is EmissionCurveWalkTest {
-    uint256 internal constant GAP      = 1681405174094090999081348;   // the campaign's maximiser
-    uint256 internal constant RETURNED = 1681405174094088484754067;   // back in rewardReserve
-    uint256 internal constant LEFT     = 2514327281;                  // GAP - RETURNED
-    uint256 internal constant QUOTED   = 12664497118674014162888855;  // the lapsed position's quote
+    uint256 internal constant GAP      = 3362810348188179552369319;   // the campaign's maximiser, replayed at 180M
+    uint256 internal constant RETURNED = 3362810348188177014250633;   // back in rewardReserve
+    uint256 internal constant LEFT     = 2538118686;                  // GAP - RETURNED
+    uint256 internal constant QUOTED   = 25328994237348028921369875;  // the lapsed position's quote
 
     function _gap() internal view returns (uint256 gap) {
         uint256 quoted;

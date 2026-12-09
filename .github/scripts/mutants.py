@@ -163,9 +163,9 @@ M = [
       old="        reward = _min(reward, rewardReserve);",
       new="        // MUTANT",
       teste="test_UnderfundedWindowIsClampedToTheReserve"),
- # The close is the closed form at p = EMISSION_PERIODS, B + S − (S >> 4) = 90M, which equals the budget:
+ # The close is the closed form at p = EMISSION_PERIODS, B + S − (S >> 4) = 180M, which equals the budget:
  # `return TOTAL_REWARDS` there would be an equivalent mutant. Two non-equivalent ones instead. Base
- # plus the whole series (92M) is masked on a fully funded programme by the 90M reserve clamp, so the anchor test reads it.
+ # plus the whole series (184M) is masked on a fully funded programme by the 180M reserve clamp, so the anchor test reads it.
  dict(nome="emission: the close returns base plus the whole series (BASE_REWARDS + HALVING_SERIES), not the closed form at p = EMISSION_PERIODS",
       f=F,
       old="        if (x >= emissionEnd)   return BASE_REWARDS + HALVING_SERIES - (HALVING_SERIES >> EMISSION_PERIODS);",
@@ -223,30 +223,30 @@ M = [
       new="    uint256 public  constant MAX_LTV              = 51; // MUTANT",
       teste="test_BorrowLTV"),
  # ── the programme budget and the series, in both directions ──────────────────────────────────
- # TOTAL_REWARDS caps funding; the curve is shaped by HALVING_SERIES. Shrinking the cap makes a 90M
+ # TOTAL_REWARDS caps funding; the curve is shaped by HALVING_SERIES. Shrinking the cap makes a 180M
  # funding literal exceed it; growing it moves nothing on the curve, so only the published budget
- # literal sees it (90M settles, 1 wei more is refused). HALVING_SERIES is private: only literals
- # see it. 31M closes the programme at 89.0625M (the fully funded programme sees it); 33M closes at 90.9375M, which
- # the 90M reserve clamps away on a fully funded programme, so the anchor at the first turn (16.5M of bonus) sees it.
- dict(nome="emission: the programme budget shrinks (TOTAL_REWARDS 90M becomes 89M)",
+ # literal sees it (180M settles, 1 wei more is refused). HALVING_SERIES is private: only literals
+ # see it. 63M closes the programme at 179.0625M (the fully funded programme sees it); 65M closes at 180.9375M, which
+ # the 180M reserve clamps away on a fully funded programme, so the anchor at the first turn (32.5M of bonus) sees it.
+ dict(nome="emission: the programme budget shrinks (TOTAL_REWARDS 180M becomes 179M)",
       f=F,
-      old="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18;",
-      new="    uint256 public  constant TOTAL_REWARDS          = 89_000_000e18; // MUTANT",
+      old="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18;",
+      new="    uint256 public  constant TOTAL_REWARDS          = 179_000_000e18; // MUTANT",
       teste="test_EmptyProgrammeSweepsTheWholeBudgetToTreasury"),
- dict(nome="emission: the programme budget grows (TOTAL_REWARDS 90M becomes 91M)",
+ dict(nome="emission: the programme budget grows (TOTAL_REWARDS 180M becomes 181M)",
       f=F,
-      old="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18;",
-      new="    uint256 public  constant TOTAL_REWARDS          = 91_000_000e18; // MUTANT",
-      teste="test_EmissionBudgetIsNinetyMillionTokens"),
- dict(nome="emission: the halving series shrinks (HALVING_SERIES 32M becomes 31M, the close falls to 89.0625M)",
+      old="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18;",
+      new="    uint256 public  constant TOTAL_REWARDS          = 181_000_000e18; // MUTANT",
+      teste="test_EmissionBudgetIsOneHundredEightyMillionTokens"),
+ dict(nome="emission: the halving series shrinks (HALVING_SERIES 64M becomes 63M, the close falls to 179.0625M)",
       f=F,
-      old="    uint256 private constant HALVING_SERIES         = 32_000_000e18;",
-      new="    uint256 private constant HALVING_SERIES         = 31_000_000e18; // MUTANT",
+      old="    uint256 private constant HALVING_SERIES         = 64_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 63_000_000e18; // MUTANT",
       teste="test_FullPoolReceivesTheWholeSchedule"),
- dict(nome="emission: the halving series grows (HALVING_SERIES 32M becomes 33M, period 0 bonus emits 16.5M)",
+ dict(nome="emission: the halving series grows (HALVING_SERIES 64M becomes 65M, period 0 bonus emits 32.5M)",
       f=F,
-      old="    uint256 private constant HALVING_SERIES         = 32_000_000e18;",
-      new="    uint256 private constant HALVING_SERIES         = 33_000_000e18; // MUTANT",
+      old="    uint256 private constant HALVING_SERIES         = 64_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 65_000_000e18; // MUTANT",
       teste="test_Dim13_EmissionCurveHalvingAnchors"),
  # ── value constants, one deterministic killer each (never a fuzz case) ───────────────────────
  # CONSERVATION_DUST is deliberately left unpaired: no deterministic test is known to fail when it
@@ -1036,13 +1036,13 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       teste="test_FundEmissionAcceptsTotalMinusOneThenTheLastWei_OneWeiMoreIsRefused"),
  dict(nome="TOTAL_REWARDS: the cap is one wei short of the budget",
       f=F,
-      old="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18;",
-      new="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18 - 1; // MUTANT",
+      old="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18;",
+      new="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18 - 1; // MUTANT",
       teste="test_FundEmissionAcceptsExactlyTotalRewardsInOneCall"),
  dict(nome="TOTAL_REWARDS: the cap is one wei above the budget",
       f=F,
-      old="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18;",
-      new="    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18 + 1; // MUTANT",
+      old="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18;",
+      new="    uint256 public  constant TOTAL_REWARDS          = 180_000_000e18 + 1; // MUTANT",
       teste="test_FundEmissionRefusesTotalRewardsPlusOneWei"),
  dict(nome="fundEmission: each tranche overwrites the funded counter (+= becomes =)",
       f=F,
@@ -1114,7 +1114,7 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        if (residue == 0) revert Staking__ZeroAmount();",
       new="        // MUTANT",
       teste="test_AFullPoolFromStartToCloseLeavesNoResidue_TheSweepRefusesZeroAmount"),
- dict(nome="_emittedAt: the period anchor drops the S minus (period 0 opens at the whole 32M series and the curve steps down at the first turn)",
+ dict(nome="_emittedAt: the period anchor drops the S minus (period 0 opens at the whole 64M series and the curve steps down at the first turn)",
       f=F,
       old="                 + (HALVING_SERIES - (HALVING_SERIES >> p))",
       new="                 + (HALVING_SERIES >> p) // MUTANT",
@@ -1165,22 +1165,22 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
 # without its settles) is left out: two of its three pairs pass mutated; its guard is the
 # lockStep settle entry above.
 # X1 - assert "RewardClaimed param mismatch at amount" (expectEmit RewardClaimed: the due moves with R0)
- dict(nome="emission: the halving series grows (HALVING_SERIES 32M becomes 33M): a claim pays period 0 at the wrong rate",
+ dict(nome="emission: the halving series grows (HALVING_SERIES 64M becomes 65M): a claim pays period 0 at the wrong rate",
       f=F,
-      old="    uint256 private constant HALVING_SERIES         = 32_000_000e18;",
-      new="    uint256 private constant HALVING_SERIES         = 33_000_000e18; // MUTANT",
+      old="    uint256 private constant HALVING_SERIES         = 64_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 65_000_000e18; // MUTANT",
       teste="test_E_RewardClaimed_payload"),
 # X1 - assert "UndistributedEmissionSwept param mismatch at amount" (expectEmit UndistributedEmissionSwept: the residue is no longer E(start + 365 days))
- dict(nome="emission: the halving series grows (HALVING_SERIES 32M becomes 33M): the empty first year's residue moves",
+ dict(nome="emission: the halving series grows (HALVING_SERIES 64M becomes 65M): the empty first year's residue moves",
       f=F,
-      old="    uint256 private constant HALVING_SERIES         = 32_000_000e18;",
-      new="    uint256 private constant HALVING_SERIES         = 33_000_000e18; // MUTANT",
+      old="    uint256 private constant HALVING_SERIES         = 64_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 65_000_000e18; // MUTANT",
       teste="test_E_UndistributedEmissionSwept_empty_first_year"),
 # X1 - assert "the residue reached the treasury"
- dict(nome="emission: the halving series grows (HALVING_SERIES 32M becomes 33M): the residue the treasury receives moves",
+ dict(nome="emission: the halving series grows (HALVING_SERIES 64M becomes 65M): the residue the treasury receives moves",
       f=F,
-      old="    uint256 private constant HALVING_SERIES         = 32_000_000e18;",
-      new="    uint256 private constant HALVING_SERIES         = 33_000_000e18; // MUTANT",
+      old="    uint256 private constant HALVING_SERIES         = 64_000_000e18;",
+      new="    uint256 private constant HALVING_SERIES         = 65_000_000e18; // MUTANT",
       teste="test_SWEEP_residueLeavesFromAHealthyBook"),
 # X2 - assert "ACHADO: a varredura reduziu o que a utilizadora ja tinha acumulado"
  dict(nome="sweepUndistributedEmission: the residue is read before _updateGlobal settles the window already earned",
@@ -1255,8 +1255,8 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       teste="test_DeployRunRefusesWhenTheDeployedCapDiffers"),
  dict(nome="Deploy: EMISSION drifts one wei above TOTAL_REWARDS",
       f=D,
-      old="    uint256 public constant EMISSION = 90_000_000e18;",
-      new="    uint256 public constant EMISSION = 90_000_000e18 + 1; // MUTANT",
+      old="    uint256 public constant EMISSION = 180_000_000e18;",
+      new="    uint256 public constant EMISSION = 180_000_000e18 + 1; // MUTANT",
       teste="test_DeployEmissionEqualsTotalRewards"),
  # ── G-1109: tests of main..staking-integ-1109 that had no mutant, and the tightened pins ──
 # X6b - assert "RT: a debt-free round trip lost principal" (the skim lands in protocolReserve: the books still balance)
@@ -1963,17 +1963,17 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       new="never locks it.\n        uint256 d0 = totalRewardDistributed;\n        _settleEmission(u); // MUTANT\n",
       teste="test_HatchReturnsThePureStaleExcessASettleWouldReturn"),
  # ── 8-year emission: base + biennial-halving bonus (test/assurance/EmissionEightYear.t.sol) ──────────
- dict(nome="[E8Y-01] emission: the base shrinks (BASE_REWARDS 60M becomes 59M, the close falls to 89M)",
+ dict(nome="[E8Y-01] emission: the base shrinks (BASE_REWARDS 120M becomes 119M, the close falls to 179M)",
       f=F,
-      old="    uint256 private constant BASE_REWARDS           = 60_000_000e18;",
-      new="    uint256 private constant BASE_REWARDS           = 59_000_000e18; // MUTANT",
+      old="    uint256 private constant BASE_REWARDS           = 120_000_000e18;",
+      new="    uint256 private constant BASE_REWARDS           = 119_000_000e18; // MUTANT",
       teste="test_TheClose_FoldsEveryFlooredRemainder_AndLandsOnTotalRewardsExactly"),
  dict(nome="[E8Y-02] emission: the bonus period is one year (HALVING_PERIOD 2*365d becomes 1*365d, the programme is four years)",
       f=F,
       old="    uint256 public  constant HALVING_PERIOD         = 2 * 365 days;",
       new="    uint256 public  constant HALVING_PERIOD         = 1 * 365 days; // MUTANT",
       teste="test_EmittedAt_IsExactAtEveryBiennialTurnAndOneSecondEitherSide"),
- dict(nome="[E8Y-03] emission: the programme runs a period long (EMISSION_PERIODS 4 becomes 5, the close reads 91M)",
+ dict(nome="[E8Y-03] emission: the programme runs a period long (EMISSION_PERIODS 4 becomes 5, the close reads 182M)",
       f=F,
       old="    uint256 public  constant EMISSION_PERIODS       = 4;",
       new="    uint256 public  constant EMISSION_PERIODS       = 5; // MUTANT",
@@ -1992,8 +1992,8 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       f=F,
       old="    uint256 public  constant INITIAL_REWARD_PER_SEC = BASE_REWARD_PER_SEC + BONUS_REWARD_PER_SEC;",
       new="    uint256 public  constant INITIAL_REWARD_PER_SEC = BONUS_REWARD_PER_SEC; // MUTANT",
-      teste="test_EmissionConstants_AreEightYearsFourBiennialPeriodsNinetyMillion"),
- dict(nome="[E8Y-07] _emittedAt: the close clamp starts one second late (>= becomes >; the close second misses the base remainder, 197,376,000 wei under 90M)",
+      teste="test_EmissionConstants_AreEightYearsFourBiennialPeriodsOneHundredEightyMillion"),
+ dict(nome="[E8Y-07] _emittedAt: the close clamp starts one second late (>= becomes >; the close second misses the base remainder, 142,464,000 wei under 180M)",
       f=F,
       old="        if (x >= emissionEnd)   return BASE_REWARDS + HALVING_SERIES - (HALVING_SERIES >> EMISSION_PERIODS);",
       new="        if (x > emissionEnd)    return BASE_REWARDS + HALVING_SERIES - (HALVING_SERIES >> EMISSION_PERIODS); // MUTANT",
