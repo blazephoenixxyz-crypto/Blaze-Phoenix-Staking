@@ -2170,6 +2170,11 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        _updateGlobal();\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
       new="        // MUTANT\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
       teste="test_RepayBringingTheWeightBack_TheWindowBeforeIsStillPaidAsDust"),
+ dict(nome="borrow: a floor at the capital anchor (TOTAL_REWARDS / INITIAL_REWARD_PER_SEC wei) refuses a one-wei borrow",
+      f=F,
+      old="        if (amount_ == 0) revert Staking__ZeroAmount();\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
+      new="        if (amount_ < TOTAL_REWARDS / INITIAL_REWARD_PER_SEC) revert Staking__ZeroAmount(); // MUTANT\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
+      teste="test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt"),
 ]# (source file under out/, contract): a mutant in script/ moves Deploy, not the staking contract
 CONTRACTS = (("BlazePhoenixStaking.sol", "BlazePhoenixStaking"), ("Deploy.s.sol", "Deploy"))
 

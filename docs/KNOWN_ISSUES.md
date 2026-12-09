@@ -233,6 +233,19 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   The runtime grows by 22 bytes. No form that reads the same answer costs less.
   Documented in `src/BlazePhoenixStaking.sol` (`_owed`) and
   `test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol`.
+- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse only a zero amount, and a
+  partial `repay` can leave one wei of debt, so a wallet can hold a position in the borrower
+  registry with dust. The rotating borrower window then has more entries to pass before it returns
+  to a given borrower. What dust can cost others is bounded by the window budget, not by the
+  registry: the budget grows by one entry per 50 registered and stops at 10, so a registry past
+  450 entries adds no work to any transaction, and every transaction still completes. Reaching
+  that point takes one deposit and one borrow per wallet, paid in gas by the wallet that opens
+  it, and `liquidate` stays open to anyone, so the window is never the only path to an
+  underwater borrower. A minimum amount anchored to capital does not change that cost: the stake
+  that earns one wei per second on a book weighing the whole programme is
+  `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9 BZPX, and a floor on the borrow
+  amount alone is undone by a partial repay. Documented in
+  `test/hardening/DustBorrowerRegistry.t.sol`.
 
 ## Out of scope
 
