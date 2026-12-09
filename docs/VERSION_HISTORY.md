@@ -44,7 +44,9 @@ Every term is 1.5 times the 90M one:
 No logic, storage, ABI or event changes: three constants, the comments that quote them,
 `script/Deploy.s.sol` (`EMISSION` = 135,000,000e18) and the mutant targets. Every pinned value
 in the suites was recomputed from the closed form and re-pinned; the campaign replicas
-(`EmissionCurveGap`, `ResidueDecomposition`) were re-measured at the same coordinates.
+(`EmissionCurveGap`, `ResidueDecomposition`) assert relations at the same coordinates instead of
+re-pinned literals: the gap is 3/2 of the 90M maximiser to 2e9 wei, and the residue decomposes
+to within DUST.
 New: `test/assurance/Emission135MEdges.t.sol` (17 tests: t = 0, 1 s, each turn ±1 s, the close,
 t ≫ 8 years, the funding cap −1/+1 wei per entry point, partial funding, same-block actions,
 the 2555/2556-day lock edge, 1 wei, the minimum weight, a sweep that lists every failure and a

@@ -63,7 +63,7 @@ MC-CONSERVE diff, the residue `R = totalRewardDistributed - totalRewardsPaid - s
 pendingRewards(i)`: what the book still counts as distributed with no position to claim it (the
 forfeits of emergency exits; since fix1112 the hatch returns their stale-weight excess to
 `rewardReserve`, so it no longer sits in `R`) plus rounding, which is pro-protocol
-(`R >= -DUST` is asserted); the maximiser is decomposed wei for wei in
+(`R >= -DUST` is asserted); the maximiser is decomposed to within DUST in
 `test/montecarlo/ResidueDecomposition.t.sol`, and `D`.
 
 ### Amendments recorded after the first run (batch 0, tree `94e1bdb` + the test): pre-registration errors, not contract findings
