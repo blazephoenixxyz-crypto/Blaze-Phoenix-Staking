@@ -81,6 +81,8 @@ the line, the EC-9 split loss.
 <!-- RESULTS -->
 ## Results
 
+> Measured on tree `541b97b` with the previous 90M schedule; the campaign re-runs in CI.
+
 ### The first run, as it happened
 
 The first run on the campaign seeds did not complete, and the cause was the test file, not the

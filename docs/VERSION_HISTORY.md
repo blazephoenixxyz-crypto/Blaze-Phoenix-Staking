@@ -13,11 +13,43 @@ between them.
 | v3.1 | `3.1.0` | `3.0.0-staking` | v3 **+** lock expiry priced against the clock **+** the locker maintenance window |
 | **v4 (final)** | **`4.0.0`** | **`3.0.0-staking`** | v3.1 **+** final tokenomics: 90M 8-year emission (linear base plus a biennial-halving bonus), closed-form O(1) |
 | **v4 hardened** | **`4.0.0`** | **`3.0.0-staking`** | v4 **+** terminal-distress round: floor-free `conserves`, index-coupled clamp, 75% aggregate util cap, pro-rata emergency haircut, honest telemetry |
+| **v4 180M** | **`4.0.0`** | **`3.0.0-staking`** | v4 hardened **+** the emission doubles to 180M over the same 8 years and the same curve; one contract, on Base only |
 
 v3 = **v2 base**, with the two requested additions and the useful UX views that v2 had dropped
 from v1 re-added.
 
 ---
+
+## The emission doubles to 180M over the same 8 years (December 2026)
+
+Revised 2026-12-09, before any deployment and with `VERSION` unchanged. The budget moves from 90M
+to **180M BZPX**, deployed as **one contract, on Base only**. The shape is unchanged: a linear
+base plus a bonus that halves every two years, four 2-year periods, closed-form O(1), no tail.
+Every term doubles:
+
+- `TOTAL_REWARDS` = 180,000,000e18, `BASE_REWARDS` = 120,000,000e18 (15M a year),
+  `HALVING_SERIES` = 64,000,000e18; the bonus is `S − (S >> 4)` = 60M, paid as 32M, 16M, 8M
+  and 4M per period (16M, 8M, 4M and 2M a year).
+- Base plus bonus is 31M a year in years 1–2, 23M in years 3–4, 19M in years 5–6 and 17M in
+  years 7–8: 62M, 46M, 38M and 34M per period. The first-to-last ratio stays 31/17.
+- Rates, floored: `RB` = 475,646,879,756,468,797 wei/s, `R0` = 507,356,671,740,233,384 wei/s,
+  `INITIAL_REWARD_PER_SEC` = 983,003,551,496,702,181 wei/s.
+- Folds: the floored bonus rate leaves 4,352,000 / 2,176,000 / 1,088,000 wei at the three
+  2-year turns; the close folds the last bonus remainder (544,000 wei) and the floored base's
+  (142,464,000 wei), so `emittedAt` reads exactly 180M at the end.
+- The `unchecked` bound in `_emittedAt` is now < 2.2e26 < 2^88.
+
+No logic, storage, ABI or event changes: three constants, the comments that quote them,
+`script/Deploy.s.sol` (`EMISSION` = 180,000,000e18) and the mutant targets. Every pinned value
+in the suites was recomputed from the closed form and re-pinned; the campaign replicas
+(`EmissionCurveGap`, `ResidueDecomposition`) were re-measured at the same coordinates.
+New: `test/assurance/Emission180MEdges.t.sol` (17 tests: t = 0, 1 s, each turn ±1 s, the close,
+t ≫ 8 years, the funding cap −1/+1 wei per entry point, partial funding, same-block actions,
+the 2555/2556-day lock edge, 1 wei, the minimum weight, a sweep that lists every failure and a
+seeded walk, `E180_SEED`/`E180_STEPS`).
+
+Measured: the full suite passes, 618 of 618 tests (`E180_SEED=1796814305347783369`,
+`E180_STEPS=400`). Runtime: 24,476 bytes, 100 under the EIP-170 limit.
 
 ## Bit 4 of `auditInvariants` reads the boost bound that holds on every clock (November 2026)
 
