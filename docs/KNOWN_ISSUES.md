@@ -137,16 +137,20 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   attributed by the borrower sweep instead: the lock sweep passes over it, so that its settle books
   no loss after the sweep has paid), or by the permissionless `pokeExpiredLock` and
   `pokeExpiredLocks`. Until then, positions whose lock is still running share each window with
-  that weight and are paid slightly less; the difference stays in the reserve and is not paid to
-  the lapsed position. Measured with ten lapsing positions beside a seven-year staker: 164.19 BZPX
+  that weight and are paid slightly less; while the flow follows the clock the split uses, the
+  difference stays in the reserve and is not paid to the lapsed position. Measured with ten
+  lapsing positions beside a seven-year staker: 164.19 BZPX
   less for the staker with one transaction a day (every lapsed weight normalised within
   43,200 s), 22,278.90 BZPX with no traffic at all.
   The split reads the curve, not the accumulator, so it is exact only where the flow inside the
   window followed the curve over an unchanged book. A book that shrank inside the window, a
   reserve that ran dry, an emergency halt (nothing flowed while the curve moved on) or a position
   that is a large part of its own denominator (normalising it would have shrunk the denominator
-  too) moves the split. The payout stays between the 1.00x share and the lapsed share it replaces,
-  and what is not paid stays in the reserve. Measured: a single 730-day position left untouched to
+  too) moves the split. Pure yield is split on time, so debt that changes inside the window moves
+  it too: interest that only began after the unlock is still paid at the lapsed boost for the
+  share of the window that came before it. The payout stays between the 1.00x share and the
+  lapsed share it replaces, and what is not paid stays in the reserve. Measured: a single
+  730-day position left untouched to
   the end of the programme collects 117,300,000 of the 135,000,000 BZPX emitted, and the other
   17,700,000 stay in `rewardReserve`; a 90-day lock that lapses inside a 30-day halt collects
   5,077,812.31 BZPX instead of 5,095,890.41. Normalised at `unlockTime`, the same positions collect
