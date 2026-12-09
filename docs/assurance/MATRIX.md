@@ -93,18 +93,18 @@ zero is a fact about the suite and the place to look first.
 
 | area | P | A | D | V | Q | S | G | T | E | Y | M | I | H | R | Z | K | W | O | X | C | N | U | L | J |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| deposit / top-up / lock | - | 72 | 104 | 72 | 49 | 10 | 70 | 320 | 54 | 101 | 53 | 34 | 4 | - | - | 33 | 44 | 61 | **0** | 180 | 108 | **0** | - | - |
-| withdraw | - | 1 | 4 | 7 | 5 | 3 | 14 | 29 | 4 | 9 | 12 | 3 | **0** | - | - | 8 | 4 | 2 | **0** | 17 | 6 | **0** | - | - |
-| borrow / repay | - | 43 | 65 | 58 | 21 | 8 | 38 | 215 | 37 | 86 | 22 | 21 | 3 | - | - | 13 | 42 | 31 | **0** | 111 | 81 | **0** | - | - |
+| deposit / top-up / lock | - | 72 | 107 | 79 | 49 | 10 | 73 | 335 | 54 | 107 | 56 | 36 | 4 | - | - | 34 | 50 | 61 | **0** | 190 | 110 | **0** | - | - |
+| withdraw | - | 1 | 5 | 8 | 5 | 3 | 15 | 36 | 4 | 9 | 13 | 5 | **0** | - | - | 9 | 4 | 5 | **0** | 19 | 6 | **0** | - | - |
+| borrow / repay | - | 43 | 67 | 64 | 21 | 8 | 39 | 226 | 37 | 92 | 23 | 22 | 3 | - | - | 13 | 48 | 31 | **0** | 117 | 83 | **0** | - | - |
 | interest | - | 10 | 14 | 13 | 6 | **0** | 7 | 43 | 5 | 21 | 4 | 1 | **0** | - | - | 2 | 12 | 12 | **0** | 18 | 25 | **0** | - | - |
-| emission / rewards | - | 39 | 95 | 54 | 48 | 9 | 42 | 237 | 34 | 62 | 35 | 26 | 2 | - | - | 51 | 29 | 54 | **0** | 186 | 91 | **0** | - | - |
+| emission / rewards | - | 39 | 100 | 61 | 48 | 9 | 45 | 254 | 34 | 68 | 38 | 29 | 2 | - | - | 52 | 35 | 59 | **0** | 199 | 91 | **0** | - | - |
 | pure yield | - | 10 | 12 | 12 | 7 | 2 | 8 | 45 | 6 | 18 | 5 | 6 | 1 | - | - | 5 | 6 | 12 | **0** | 25 | 34 | **0** | - | - |
 | liquidation | - | 3 | 9 | 6 | 3 | **0** | 10 | 30 | 7 | 11 | 6 | 3 | **0** | - | - | **0** | 3 | 1 | **0** | 14 | 14 | **0** | - | - |
-| maintenance windows | - | 7 | 8 | 3 | 3 | 2 | 6 | 26 | **0** | 10 | 6 | **0** | 1 | - | - | 1 | 3 | 5 | **0** | 8 | 6 | **0** | - | - |
-| lock sweep / poke | - | 65 | 32 | 19 | 6 | 2 | 20 | 90 | 13 | 29 | 17 | 12 | 2 | - | - | 9 | 8 | 21 | **0** | 43 | 22 | **0** | - | - |
-| emergency / breaker | - | 25 | 25 | 46 | 2 | 7 | 57 | 106 | 11 | 167 | 25 | 14 | 3 | - | - | 3 | 54 | 22 | **0** | 90 | 36 | **0** | - | - |
-| admin / reserves | - | 31 | 68 | 69 | 36 | 7 | 41 | 211 | 33 | 81 | 36 | 19 | 3 | - | - | 32 | 56 | 46 | **0** | 219 | 73 | **0** | - | - |
-| views / solvency | - | 32 | 49 | 49 | 24 | 11 | 37 | 177 | 21 | 71 | 30 | 17 | 2 | - | - | 14 | 38 | 32 | **0** | 101 | 70 | **0** | - | - |
+| maintenance windows | - | 7 | 10 | 7 | 3 | 2 | 6 | 30 | **0** | 14 | 6 | **0** | 1 | - | - | 1 | 7 | 5 | **0** | 12 | 6 | **0** | - | - |
+| lock sweep / poke | - | 65 | 32 | 19 | 6 | 2 | 21 | 96 | 13 | 29 | 18 | 13 | 2 | - | - | 9 | 8 | 24 | **0** | 43 | 22 | **0** | - | - |
+| emergency / breaker | - | 25 | 27 | 52 | 2 | 7 | 57 | 112 | 11 | 173 | 25 | 15 | 3 | - | - | 3 | 60 | 22 | **0** | 96 | 36 | **0** | - | - |
+| admin / reserves | - | 31 | 71 | 76 | 36 | 7 | 44 | 221 | 33 | 87 | 39 | 21 | 3 | - | - | 33 | 62 | 46 | **0** | 232 | 73 | **0** | - | - |
+| views / solvency | - | 32 | 52 | 55 | 24 | 11 | 38 | 184 | 21 | 76 | 31 | 18 | 2 | - | - | 15 | 43 | 32 | **0** | 107 | 70 | **0** | - | - |
 
 288 cells: 60 without object, 228 measured, **32 empty**.
 
@@ -133,7 +133,7 @@ except in the maintenance-windows area.
 ### 5.3 Thinnest non-empty cells (count 1 and 2)
 
 - **1** (6): A·withdraw, I·interest, H·pure yield, O·liquidation, H·maintenance windows, K·maintenance windows
-- **2** (9): O·withdraw, K·interest, H·emission / rewards, S·pure yield, S·maintenance windows, S·lock sweep / poke, H·lock sweep / poke, Q·emergency / breaker, H·views / solvency
+- **2** (8): K·interest, H·emission / rewards, S·pure yield, S·maintenance windows, S·lock sweep / poke, H·lock sweep / poke, Q·emergency / breaker, H·views / solvency
 
 The full ordering (every count) is printed by the script.
 
