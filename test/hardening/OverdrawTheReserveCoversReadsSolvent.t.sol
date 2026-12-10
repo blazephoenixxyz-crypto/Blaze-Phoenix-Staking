@@ -160,7 +160,7 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
                 vm.prank(alice);
                 staking.deposit(arriving[i], 90);
                 assertEq(staking.totalStaked(), arriving[i], "setup: the book holds the arriving stake");
-                assertEq(staking.stakedOverdraw(), overdraw, "setup: the overdraw is still open");
+                assertEq(staking.stakedOverdraw(), overdraw, "setup: the overdraw persists");
                 assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded");
                 uint256 balance = token.balanceOf(address(staking));
 
@@ -222,7 +222,7 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
         assertEq(staking.totalStaked(), 0, "setup: every stake left");
         assertEq(staking.totalDebt(), 0, "setup: every debt was repaid");
         assertGe(staking.protocolReserve(), overdraw, "setup: the reserve covers the overdraw");
-        assertGe(staking.maxLockDaysAvailable(), 90, "setup: deposit is still open");
+        assertGe(staking.maxLockDaysAvailable(), 90, "setup: deposit is still available");
     }
 
     function _stakeOf(address user) internal view returns (uint256 stake) {
