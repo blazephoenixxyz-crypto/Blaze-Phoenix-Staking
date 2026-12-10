@@ -84,10 +84,15 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
 
     /// Every whole-year horizon 10..100, bob seized first. Where the seizure overdraws, the read
     /// before carol is recorded is never above the one after.
+    /// Census, pre-registered (measured at a1fc30d): bob is not liquidatable through year 73 (64
+    /// horizons, each refused with `Staking__NotLiquidatable` and nothing else), and from year 74
+    /// every seizure overdraws (27 horizons). A change that makes the seizure revert, or stop
+    /// overdrawing, on any horizon moves a count and turns the test red.
     function test_OVERDRAWREAD_theReadDeficitIsNeverAboveTheRecordedOneAtEveryHorizon() public {
         _book(0);
         uint256 t0 = block.timestamp;
         uint256 overdrawn;
+        uint256 refused;
         for (uint256 y = 10; y <= 100; y += 1) {
             uint256 snap = vm.snapshotState();
             vm.warp(t0 + y * 365 days);
@@ -97,16 +102,24 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
                     overdrawn++;
                     assertLe(staking.solvency().deficit, _recordedDeficit(), "read deficit above the recorded one");
                 }
-            } catch {}
+            } catch (bytes memory reason) {
+                refused++;
+                assertEq(bytes4(reason), BlazePhoenixStaking.Staking__NotLiquidatable.selector, "a refusal is a healthy bob");
+            }
             vm.revertToState(snap);
         }
-        assertGt(overdrawn, 0, "setup: at least one horizon overdraws");
+        assertEq(refused, 64, "census: bob is healthy on 64 horizons (years 10..73)");
+        assertEq(overdrawn, 27, "census: the seizure overdraws on 27 horizons (years 74..100)");
     }
 
     /// The other side of the clamp. Part of the reserve is moved to the emission funding, which
     /// covers no loss (the conservation identity still holds: one claim becomes another), so the
     /// overdraw is past the reserve. The uncovered part is a loss the attribution will record,
     /// and it still reads.
+    /// Forced state: the move is a `vm.store` (`_spendReserveDownTo`). No source path moves the
+    /// protocol reserve into the emission funding (`rewardReserve` grows only through
+    /// `fundEmission` and the emission settle), so the test reads the formula on a state the
+    /// contract does not reach by itself today.
     /// Gamut: reserve short by 1 wei past the dust, by half the overdraw, and empty.
     function test_OVERDRAWREAD_anOverdrawPastTheReserveStillReadsItsUncoveredPart() public {
         _book(100);
@@ -164,11 +177,13 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
                 assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded");
                 uint256 balance = token.balanceOf(address(staking));
 
-                // Covered side: owed is the balance, to the wei, and there is no breach to trip.
+                // Covered side: owed is the balance, to the wei (the two exact reads carry the test).
                 BlazePhoenixStaking.SolvencyReport memory r = staking.solvency();
                 assertEq(r.owed, balance, "owed is the balance with stake in the book");
                 assertEq(r.deficit, 0, "a covered overdraw reads no deficit with stake in the book");
-                assertTrue(r.solvent, "the report reads solvent with stake in the book");
+                // Inside the dust: an overdraw of 1-2 wei is far below CONSERVATION_DUST, so the
+                // solvent flag and the refused trip below hold with or without the reserve netting.
+                assertTrue(r.solvent, "inside the dust: the report reads solvent with stake in the book");
                 vm.prank(address(0xBEEF));
                 vm.expectRevert(BlazePhoenixStaking.Staking__NoBreach.selector);
                 staking.tripBreaker();

@@ -18,12 +18,15 @@ import {Base} from "../BlazePhoenixStaking.t.sol";
 ///         one wei per second on a book weighing the whole programme), is below 1e-9 BZPX: a
 ///         minimum of that size would not change what the attack costs, which is gas.
 ///
-///         These tests pin the behaviour the known issue describes. Adding a minimum amount to
-///         `borrow` turns the first red; removing the budget ceiling turns the second red.
+///         These tests pin the behaviour the known issue describes. A minimum amount on `borrow`,
+///         or a `repay` that refuses to leave less than the anchor, turns the first red. Removing
+///         the budget ceiling, or a sweep that scans past the budget the view reports, turns the
+///         second red: it reads the window cursor, so it measures the work, not only the view.
 contract DustBorrowerRegistryTest is Base {
     // Mirrors of the private window constants (src: MAINT_DENSITY, MAINT_MAX_SCAN).
     uint256 internal constant DENSITY = 50;
     uint256 internal constant MAX_SCAN = 10;
+    uint256 internal constant MAINT_CURSOR_SLOT = 31;   // `_maintCursor`
 
     uint256 internal anchor;
 
@@ -50,6 +53,7 @@ contract DustBorrowerRegistryTest is Base {
     /// Gamut: one wei of debt on a stake of one wei below the anchor, the anchor, one wei above it;
     /// and a debt of the anchor repaid down to one wei. Every one is registered.
     function test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt() public {
+        assertLt(anchor, 1e9, "the capital anchor is below 1e-9 BZPX");
         uint256 n0 = staking.activeBorrowerCount();
         uint256[3] memory stakes = [anchor - 1, anchor, anchor + 1];
         for (uint256 i; i < 3; ++i) {
@@ -70,6 +74,10 @@ contract DustBorrowerRegistryTest is Base {
     /// The window budget in one block (no gap term): it grows with the registry until
     /// DENSITY * (MAX_SCAN - 1) entries and is flat after, so further dust adds no work per tx.
     function test_DUSTREG_documents_dustCannotRaiseTheWindowBudgetPastTheCeiling() public {
+        // Gas metering is off while the registry is built: the setup is not what is measured, and
+        // a sweep that ignores the budget would otherwise end the test out of gas in the setup
+        // instead of at the cursor read below.
+        vm.pauseGasMetering();
         uint256 knee = DENSITY * (MAX_SCAN - 1);
         uint256 i;
         for (; staking.activeBorrowerCount() < knee - 1; ++i) _dust(i, anchor, 1);
@@ -83,12 +91,26 @@ contract DustBorrowerRegistryTest is Base {
         assertEq(atKnee, below + 1, "one more entry at the knee widens the window by one");
         assertEq(past, atKnee, "past the knee, more dust does not widen the window");
 
-        // The honest transaction still completes on the saturated registry.
+        // The honest transaction still completes on the saturated registry, and the work it does
+        // is the window the view reports, not the registry: the persistent cursor advances by one
+        // per entry the sweep visits (alice holds no debt, so none is the caller's own entry).
         vm.prank(alice);
         staking.claimRewards();
+        uint256 budget = staking.maintenanceBudget();
+        assertEq(budget, MAX_SCAN, "setup: same block, no gap term, the window is at the ceiling");
+        uint256 c0 = _maintCursor();
+        vm.resumeGasMetering();
         vm.prank(alice);
         uint256 g = gasleft();
         staking.claimRewards();
         emit log_named_uint("honest claimRewards on the saturated registry, gas", g - gasleft());
+        assertEq(_maintCursor() - c0, budget, "the sweep visits the window, not the registry");
+        assertEq(staking.activeBorrowerCount(), knee + knee / 3, "setup: every visited entry was poked, none removed");
+    }
+
+    /// The persistent borrower-window cursor (src: `_maintCursor`, private; slot as in
+    /// MaintenanceBeforePayment.t.sol). A wrong slot reads a delta of zero and turns the test red.
+    function _maintCursor() internal view returns (uint256) {
+        return uint256(vm.load(address(staking), bytes32(MAINT_CURSOR_SLOT)));
     }
 }

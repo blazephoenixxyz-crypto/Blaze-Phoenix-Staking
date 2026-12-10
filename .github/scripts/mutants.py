@@ -2175,6 +2175,28 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        if (amount_ == 0) revert Staking__ZeroAmount();\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
       new="        if (amount_ < TOTAL_REWARDS / INITIAL_REWARD_PER_SEC) revert Staking__ZeroAmount(); // MUTANT\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
       teste="test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt"),
+ # ── DUSTREG ceiling: the per-transaction work is the budget the view reports (test/hardening/DustBorrowerRegistry.t.sol)
+ dict(nome='[ATQ-staking-48] window budget: the per-transaction ceiling is gone (DUSTREG)',
+      f=F,
+      old='        c = _min(c, MAINT_MAX_SCAN);\n',
+      new='        // MUTANT\n',
+      teste='test_DUSTREG_documents_dustCannotRaiseTheWindowBudgetPastTheCeiling'),
+ dict(nome='window: the sweep scans the whole registry while the view still reports the ceiling',
+      f=F,
+      old='        _sweepBorrowers(beneficiary, bBudget);\n',
+      new='        _sweepBorrowers(beneficiary, _borrowers.length); // MUTANT\n',
+      teste='test_DUSTREG_documents_dustCannotRaiseTheWindowBudgetPastTheCeiling'),
+ dict(nome="repay: a floor at the capital anchor refuses to leave a remainder below TOTAL_REWARDS / INITIAL_REWARD_PER_SEC wei",
+      f=F,
+      old="        uint256 toRepay = amount_ > u.debt ? u.debt : amount_;\n",
+      new="        uint256 toRepay = amount_ > u.debt ? u.debt : amount_;\n        if (u.debt > toRepay && u.debt - toRepay < TOTAL_REWARDS / INITIAL_REWARD_PER_SEC) revert Staking__ZeroAmount(); // MUTANT\n",
+      teste="test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt"),
+ # ── OVERDRAW-READ horizon census: the whole reserve as a claim, watched on every horizon too
+ dict(nome="_owed: the whole reserve is a claim, read on every horizon (the census test)",
+      f=F,
+      old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
+      new="        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve; // MUTANT",
+      teste="test_OVERDRAWREAD_theReadDeficitIsNeverAboveTheRecordedOneAtEveryHorizon"),
 ]# (source file under out/, contract): a mutant in script/ moves Deploy, not the staking contract
 CONTRACTS = (("BlazePhoenixStaking.sol", "BlazePhoenixStaking"), ("Deploy.s.sol", "Deploy"))
 
