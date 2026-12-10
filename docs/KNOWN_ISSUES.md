@@ -16,7 +16,9 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   borrower sweep) is not netted against the booked loss on its own. `absorbBadDebt` applies the
   reserve first, and anyone may call it with `amount_ = 0` to do only that.
   Emission and pure yield deferred under a breach stay owed to their position and are paid by
-  that position's first settlement after the breach clears. The deferred credit has one quote,
+  that position's first settlement after the breach clears. A position closed by a liquidation or
+  by the `syncEquity` write-off keeps that credit and claims it the same way; only the holder's own
+  `emergencyWithdraw` forfeits it (`test/hardening/WriteOffKeepsDeferredCredit.t.sol`). The deferred credit has one quote,
   `pendingRewards`, whichever channel it came from; `pendingPureYield` quotes the un-settled
   share only, and the two sum to what a claim pays when the settle does not defer. The settle
   defers instead of paying under a hard breach, while the position's own loss (the debt its stake
@@ -135,19 +137,23 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   attributed by the borrower sweep instead: the lock sweep passes over it, so that its settle books
   no loss after the sweep has paid), or by the permissionless `pokeExpiredLock` and
   `pokeExpiredLocks`. Until then, positions whose lock is still running share each window with
-  that weight and are paid slightly less; the difference stays in the reserve and is not paid to
-  the lapsed position. Measured with ten lapsing positions beside a seven-year staker: 109.46 BZPX
+  that weight and are paid slightly less; while the flow follows the clock the split uses, the
+  difference stays in the reserve and is not paid to the lapsed position. Measured with ten
+  lapsing positions beside a seven-year staker: 164.19 BZPX
   less for the staker with one transaction a day (every lapsed weight normalised within
-  43,200 s), 14,852.60 BZPX with no traffic at all.
+  43,200 s), 22,278.90 BZPX with no traffic at all.
   The split reads the curve, not the accumulator, so it is exact only where the flow inside the
   window followed the curve over an unchanged book. A book that shrank inside the window, a
   reserve that ran dry, an emergency halt (nothing flowed while the curve moved on) or a position
   that is a large part of its own denominator (normalising it would have shrunk the denominator
-  too) moves the split. The payout stays between the 1.00x share and the lapsed share it replaces,
-  and what is not paid stays in the reserve. Measured: a single 730-day position left untouched to
-  the end of the programme collects 78,200,000 of the 90,000,000 BZPX emitted, and the other
-  11,800,000 stay in `rewardReserve`; a 90-day lock that lapses inside a 30-day halt collects
-  3,385,208.20 BZPX instead of 3,397,260.27. Normalised at `unlockTime`, the same positions collect
+  too) moves the split. Pure yield is split on time, so debt that changes inside the window moves
+  it too: interest that only began after the unlock is still paid at the lapsed boost for the
+  share of the window that came before it. The payout stays between the 1.00x share and the
+  lapsed share it replaces, and what is not paid stays in the reserve. Measured: a single
+  730-day position left untouched to
+  the end of the programme collects 117,300,000 of the 135,000,000 BZPX emitted, and the other
+  17,700,000 stay in `rewardReserve`; a 90-day lock that lapses inside a 30-day halt collects
+  5,077,812.31 BZPX instead of 5,095,890.41. Normalised at `unlockTime`, the same positions collect
   everything. Removing the weight at the exact instant needs per-day expiry buckets, which do not
   fit the EIP-170 size limit. Documented in `src/BlazePhoenixStaking.sol` (`_postUnlockAtBase`,
   `_flowEnd`, `_resync`), `docs/INVARIANTS_AND_TIME.md` (section 2 and R3),
@@ -159,8 +165,8 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   settle pays the live weight and returns the stale excess to `rewardReserve`; until the resync,
   debt-free positions share each window with the stale weight and are paid slightly less.
   Measured over one year with an idle 20M position at 9.9M of debt beside a 1M debt-free position:
-  the debt-free position collects 1,396,396.40 BZPX of emission when nothing else transacts and
-  1,417,717.78 BZPX when it claims daily. Documented in `src/BlazePhoenixStaking.sol`
+  the debt-free position collects 2,094,594.59 BZPX of emission when nothing else transacts and
+  2,126,576.67 BZPX when it claims daily. Documented in `src/BlazePhoenixStaking.sol`
   (`_autoMaintain`, `_atLiveWeight`) and `test/fix1102/InterestStaleWeight.t.sol`.
 - **Bit 4 of `auditInvariants` is an upper bound, not an equality.** A position's weight keeps
   the equity of its last resync, while interest is debited from `totalStaked` as it accrues, so
@@ -200,7 +206,12 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   never above the real one. Until the borrower window's next sweep reaches the position (each user
   transaction outside a pause scans `_maintBudget()` borrowers from a rotating cursor, at most
   `MAINT_MAX_SCAN`, skipping its caller), or a keeper liquidates it, or the borrower exits in an
-  emergency, or anyone calls `syncEquity` on it in an emergency, withdrawals and claims are paid at par in arrival order. Documented in
+  emergency, or anyone calls `syncEquity` on it in an emergency, withdrawals and claims are paid at par in arrival order.
+  A withdrawal or claim paid at par in that interval can turn `isSolvent()` from true to false
+  with no new loss: the exit takes out of the book the stake the read was netting the unrecorded
+  loss against, so the floors of `_owed()` begin to show a part of a loss that already existed.
+  The position is paid what it was owed, and the gap between the claims and the backing is the
+  same before and after the exit; what changes is how much of it the read shows. Documented in
   `src/BlazePhoenixStaking.sol` (`_owed`, `owed`, `isSolvent`, `solvency`) and
   `test/hardening/UnbookedLossReadIsALowerBound.t.sol` (the read deficit is bounded by the real one;
   `test_OWEDREAD_documents_anUnbookedLossReadsSolventUntilTheSweepBooksIt`: the loss reads solvent
@@ -213,6 +224,28 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   liquidated, carries a loss that is not in U; the withdrawal does not hold it back, and the
   liquidation that records it is open to anyone. After a period with no activity U is large, so a
   withdrawal pays less, or nothing, until the book is touched.
+- **The overdraw-aware read of `owed` costs gas on every guarded transaction.** `_owed()` counts
+  the protocol reserve net of `stakedOverdraw`, so the read of a book whose reserve covers an open
+  overdraw is not a breach anyone can trip. That is one more storage read per `_owed()`: measured
+  per transaction, +134 to +138 gas on a deposit, claim, withdraw, first borrow or liquidation of a
+  stake-only or distressed book, +402 on a book with debt (three reads), 0 on a repay, and +2,134
+  to +2,402 on a view called cold as its own transaction (a view read by `eth_call` pays nothing).
+  The runtime grows by 22 bytes. No form that reads the same answer costs less.
+  Documented in `src/BlazePhoenixStaking.sol` (`_owed`) and
+  `test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol`.
+- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse only a zero amount, and a
+  partial `repay` can leave one wei of debt, so a wallet can hold a position in the borrower
+  registry with dust. The rotating borrower window then has more entries to pass before it returns
+  to a given borrower. What dust can cost others is bounded by the window budget, not by the
+  registry: the budget grows by one entry per 50 registered and stops at 10, so a registry past
+  450 entries adds no work to any transaction, and every transaction still completes. Reaching
+  that point takes one deposit and one borrow per wallet, paid in gas by the wallet that opens
+  it, and `liquidate` stays open to anyone, so the window is never the only path to an
+  underwater borrower. A minimum amount anchored to capital does not change that cost: the stake
+  that earns one wei per second on a book weighing the whole programme is
+  `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9 BZPX, and a floor on the borrow
+  amount alone is undone by a partial repay. Documented in
+  `test/hardening/DustBorrowerRegistry.t.sol`.
 
 ## Out of scope
 

@@ -8,7 +8,7 @@ proves on every transaction instead of claiming after the fact.**
 ![licence](https://img.shields.io/badge/licence-BUSL--1.1-444?style=flat-square)
 ![oracle](https://img.shields.io/badge/price%20oracle-none%20by%20construction-1B6B52?style=flat-square)
 ![keepers](https://img.shields.io/badge/keepers%20required-zero-1B6B52?style=flat-square)
-![emission](https://img.shields.io/badge/emission-90M%20over%208%20years-C2521B?style=flat-square)
+![emission](https://img.shields.io/badge/emission-135M%20over%208%20years-C2521B?style=flat-square)
 ![stage](https://img.shields.io/badge/stage-pre--launch%20preview-C9A227?style=flat-square)
 
 Collateral, borrowed asset, and reward token are **all the same token (BZPX)**. Because there is
@@ -22,7 +22,7 @@ Three properties the protocol is designed around:
    least everything it owes. No indexer, no trust, no off-chain watcher.
 2. **100% autonomous maintenance.** The book cleans itself from ordinary user traffic — no keeper
    bot, no admin button, gas bounded unconditionally.
-3. **Deterministic emission.** 90,000,000 BZPX over 8 years, a linear base plus a bonus that
+3. **Deterministic emission.** 135,000,000 BZPX over 8 years, a linear base plus a bonus that
    halves every two years (biennial halving), evaluated in closed form: a pure function of time
    with no loop, no oracle, and no admin knob.
 
@@ -286,8 +286,8 @@ any fork against a different asset.
 
 | Parameter | Value |
 |---|---|
-| Total emission (per contract) | 90,000,000 BZPX over 8 years — a linear base (60M) plus a bonus (30M) that halves every two years, 4 periods (see below) |
-| Deployments | two independent deployments of this contract, each capped at 90,000,000 BZPX |
+| Total emission (one contract, on Base only) | 135,000,000 BZPX over 8 years — a linear base (90M) plus a bonus (45M) that halves every two years, 4 periods (see below) |
+| Deployments | one contract, on Base only, capped at 135,000,000 BZPX |
 | Max stake / wallet | 30,000,000 BZPX |
 | Max LTV (on effective stake) | 50% |
 | Max protocol utilisation (`totalDebt / totalStaked`, checked at borrow) | 75% |
@@ -301,30 +301,28 @@ any fork against a different asset.
 
 ---
 
-## Emission — 90M BZPX per contract over 8 years: a linear base plus a biennial-halving bonus
+## Emission — 135M BZPX, one contract on Base only, over 8 years: a linear base plus a biennial-halving bonus
 
-**Two deployments, one cap each.** Staking is delivered as two independent deployments of this
-same contract, 90,000,000 BZPX each. Each deployment has its
-own `TOTAL_REWARDS` cap on `fundEmission`, its own `emissionStart` (set when it is deployed) and its
-own state, so neither contract can emit more than 90,000,000 BZPX. Everything below describes one
-deployment.
+**One contract, on Base only.** Staking is one deployment of this contract, on Base only, with
+135,000,000 BZPX of emission. Its `TOTAL_REWARDS` cap on `fundEmission` bounds what it can emit:
+no more than 135,000,000 BZPX. Everything below describes that one contract.
 
 8-year emission: a linear base plus a bonus that halves every two years (biennial halving).
 
-- **Base:** `BASE_REWARDS` = 60,000,000 BZPX, spread linearly over the 8 years (7.5M a year, flat).
-- **Bonus:** 30,000,000 BZPX in four 2-year periods, cut from one geometric series
-  `S = HALVING_SERIES` = 32M. Period `p` (0-indexed) emits `(S/2) >> p`: 16M, 8M, 4M, 2M
-  (8M, 4M, 2M, 1M a year). Only the bonus halves; the base does not, so the total rate never does.
-- The total is exact by construction, not by calibration: `60M + (S − (S >> 4)) = 60M + 30M = 90M`.
+- **Base:** `BASE_REWARDS` = 90,000,000 BZPX, spread linearly over the 8 years (11.25M a year, flat).
+- **Bonus:** 45,000,000 BZPX in four 2-year periods, cut from one geometric series
+  `S = HALVING_SERIES` = 48M. Period `p` (0-indexed) emits `(S/2) >> p`: 24M, 12M, 6M, 3M
+  (12M, 6M, 3M, 1.5M a year). Only the bonus halves; the base does not, so the total rate never does.
+- The total is exact by construction, not by calibration: `90M + (S − (S >> 4)) = 90M + 45M = 135M`.
 
 | Years | Base + bonus per year | Emitted in the 2-year period | Cumulative at the end of the period |
 |---|--:|--:|--:|
-| 1–2 | 7.5M + 8M = 15.5M | 31M | 31M |
-| 3–4 | 7.5M + 4M = 11.5M | 23M | 54M |
-| 5–6 | 7.5M + 2M = 9.5M | 19M | 73M |
-| 7–8 | 7.5M + 1M = 8.5M | 17M | 90M |
+| 1–2 | 11.25M + 12M = 23.25M | 46.5M | 46.5M |
+| 3–4 | 11.25M + 6M = 17.25M | 34.5M | 81M |
+| 5–6 | 11.25M + 3M = 14.25M | 28.5M | 109.5M |
+| 7–8 | 11.25M + 1.5M = 12.75M | 25.5M | 135M |
 
-Cumulative at the end of each year: 15.5M, 31M, 42.5M, 54M, 63.5M, 73M, 81.5M, 90M.
+Cumulative at the end of each year: 23.25M, 46.5M, 63.75M, 81M, 95.25M, 109.5M, 122.25M, 135M.
 
 Cumulative emission is a **closed form** — one division, two shifts, three multiplications; no loop,
 no oracle, no `exp`/`log`:
@@ -333,9 +331,9 @@ no oracle, no `exp`/`log`:
 emitted(t) = RB·dt + (S − (S >> p)) + (R0 >> p)·(dt − p·PERIOD),   dt = t − start,   p = ⌊dt/PERIOD⌋
 ```
 
-with `RB = BASE_REWARDS / EMISSION_LENGTH` (the base rate), `S = 32M`, `R0 = (S/2)/PERIOD` (the
+with `RB = BASE_REWARDS / EMISSION_LENGTH` (the base rate), `S = 48M`, `R0 = (S/2)/PERIOD` (the
 opening bonus rate) and `PERIOD` = 2 years; from the end of period 4 on the curve is clamped at
-`60M + S − (S >> 4) = 90M`.
+`90M + S − (S >> 4) = 135M`.
 
 Three things about how it is used matter more than the formula itself:
 
@@ -350,16 +348,16 @@ Three things about how it is used matter more than the formula itself:
 - **Anyone can read the whole curve.** `emittedAt(timestamp)` is public, so the schedule is
   independently verifiable rather than merely documented.
 
-The programme closes after 4 periods (8 years) at exactly `TOTAL_REWARDS` = 90M, with no tail:
-the rate steps from 15.5M/year to 11.5M/year at year 2, to 9.5M/year at year 4, to 8.5M/year at
-year 6, and from 8.5M/year to zero at year 8, and from there real yield (borrow interest) carries on. Anything stranded by empty or throttled windows is
+The programme closes after 4 periods (8 years) at exactly `TOTAL_REWARDS` = 135M, with no tail:
+the rate steps from 23.25M/year to 17.25M/year at year 2, to 14.25M/year at year 4, to 12.75M/year at
+year 6, and from 12.75M/year to zero at year 8, and from there real yield (borrow interest) carries on. Anything stranded by empty or throttled windows is
 recoverable **only** to the immutable treasury, only after the close, and only through the admin's
 `sweepUndistributedEmission()`, which is refused when the book would read a hard breach after it.
 
 Why a bonus that halves on top of a flat base: a flat curve ends on a date at its full rate, and
 the capital that came for emission leaves on that date, all at once. Over the same 8 years a flat
-schedule would close on an 11.25M/year step; here the last period runs at 8.5M/year, and the
-opening rate is 15.5M/year, so the first period pays about 1.82 times the last.
+schedule would close on a 16.875M/year step; here the last period runs at 12.75M/year, and the
+opening rate is 23.25M/year, so the first period pays about 1.82 times the last.
 
 ---
 

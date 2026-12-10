@@ -38,13 +38,13 @@ import {ReentrancyGuard}            from "@openzeppelin/contracts/utils/Reentran
 ///         Fame in README.md, not in this file.
 ///
 ///         v4 — FINAL TOKENOMICS. The emission schedule moves from 180M-linear-over-7-years to
-///         90M over 8 years: a linear base of 60M (7.5M a year) plus a 30M bonus that halves
-///         every two years (8M, 4M, 2M, 1M a year; see the constants block). The total is 15.5M
-///         a year in years 1-2, 11.5M in years 3-4, 9.5M in years 5-6 and 8.5M in years 7-8.
+///         135M over 8 years: a linear base of 90M (11.25M a year) plus a 45M bonus that halves
+///         every two years (12M, 6M, 3M, 1.5M a year; see the constants block). The total is
+///         23.25M a year in years 1-2, 17.25M in years 3-4, 14.25M in years 5-6 and 12.75M in years 7-8.
 ///         Same determinism, same conservation identity — the accumulator integrates the delta
 ///         of a closed-form O(1) curve instead of a flat rate. Only the bonus halves: a pure
-///         four-period halving would release 48M of the 90M in the first two years and 6M in the
-///         last two, while the base holds the first period at 31M and the last at 17M.
+///         four-period halving would release 72M of the 135M in the first two years and 9M in the
+///         last two, while the base holds the first period at 46.5M and the last at 25.5M.
 ///         Rounding on the curve is under two wei a second (two floored rates), always
 ///         pro-protocol, and folded back by the close.
 ///
@@ -107,8 +107,8 @@ import {ReentrancyGuard}            from "@openzeppelin/contracts/utils/Reentran
 ///       `declareEmergency`, and a PERMISSIONLESS `tripBreaker` that anyone may call but ONLY when
 ///       the chain itself proves insolvency (`_hardBreach`: balance + dust < owed) — an objective,
 ///       un-spoofable condition, and reversible by the admin if the reading was transient.
-///     • DETERMINISTIC EMISSION — 90M BZPX over 8 years: a LINEAR BASE (60M) plus a BONUS that
-///       halves every two years (30M: 16M, 8M, 4M, 2M per 2-year period), a closed-form O(1)
+///     • DETERMINISTIC EMISSION — 135M BZPX over 8 years: a LINEAR BASE (90M) plus a BONUS that
+///       halves every two years (45M: 24M, 12M, 6M, 3M per 2-year period), a closed-form O(1)
 ///       pure function of time (`emittedAt`) with no loop and no admin knob, closing after 4
 ///       periods (8 years) at exactly TOTAL_REWARDS: the schedule leaves no tail. Empty-pool intervals advance the clock (emission stays in
 ///       reserve), so a latecomer can never capture a backlog. The admin funds the schedule through
@@ -185,14 +185,15 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     bytes32 internal constant DOMAIN =
         0x5816eda62cdb6eafc2444acf6d8a49566581e22c236d75ac8e9a3ed4135def87;
 
-    // Emission: 90M BZPX over 8 years = a LINEAR BASE plus a BONUS that halves every two years.
-    //   BASE   B = BASE_REWARDS = 60M, flat over the whole programme: 7.5M a year.
-    //   BONUS  30M over four 2-year periods, cut from one geometric series S = HALVING_SERIES =
-    //          32M. Period p (0-indexed) emits (S / 2) >> p — 16M, 8M, 4M, 2M (8M, 4M, 2M, 1M a
+    // Emission: 135M BZPX over 8 years = a LINEAR BASE plus a BONUS that halves every two years.
+    //   BASE   B = BASE_REWARDS = 90M, flat over the whole programme: 11.25M a year.
+    //   BONUS  45M over four 2-year periods, cut from one geometric series S = HALVING_SERIES =
+    //          48M. Period p (0-indexed) emits (S / 2) >> p — 24M, 12M, 6M, 3M (12M, 6M, 3M, 1.5M a
     //          year) — so the anchors are exact by construction, not by calibration (S is
-    //          divisible by 16):   Σ_{p<k} (S / 2) / 2^p  =  S − (S >> k),   k = 4:  32M − 2M = 30M.
-    // Base + bonus is 15.5M a year in years 1-2, 11.5M in years 3-4, 9.5M in years 5-6 and 8.5M
-    // in years 7-8: 31M, 23M, 19M and 17M per period. Only the bonus halves; the total never does.
+    //          divisible by 16):   Σ_{p<k} (S / 2) / 2^p  =  S − (S >> k),   k = 4:  48M − 3M = 45M.
+    //          S is derived from the bonus: S − (S >> 4) = 15·S / 16 = 45M, so S = 48M.
+    // Base + bonus is 23.25M a year in years 1-2, 17.25M in years 3-4, 14.25M in years 5-6 and
+    // 12.75M in years 7-8: 46.5M, 34.5M, 28.5M and 25.5M per period. Only the bonus halves; the total never does.
     // Cumulative emission is closed-form, O(1), shifts only — no loop, no oracle, no exp/log:
     //     emitted(t) = RB·dt + (S − (S >> p)) + (R0 >> p)·(dt − p·PERIOD),      dt = t − start,
     //     p = ⌊dt / PERIOD⌋,     RB = B / LENGTH,     R0 = (S / 2) / PERIOD     [wei/s]
@@ -201,25 +202,25 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     // budget — TOTAL_REWARDS caps what `fundEmission` accepts, BASE_REWARDS and HALVING_SERIES
     // shape the curve — and the two agree only because
     // BASE_REWARDS + S − (S >> EMISSION_PERIODS) == TOTAL_REWARDS, which a test pins by value.
-    // The close steps down from 8.5M a year to zero; from there real yield (interest + DEX
+    // The close steps down from 12.75M a year to zero; from there real yield (interest + DEX
     // fee-share) carries on. Whatever empty, throttled or underfunded windows stranded is
     // recoverable to the treasury via `sweepUndistributedEmission` — pro-protocol, never pro-user.
-    uint256 public  constant TOTAL_REWARDS          = 90_000_000e18;
-    uint256 private constant BASE_REWARDS           = 60_000_000e18;
-    uint256 private constant HALVING_SERIES         = 32_000_000e18;
+    uint256 public  constant TOTAL_REWARDS          = 135_000_000e18;
+    uint256 private constant BASE_REWARDS           = 90_000_000e18;
+    uint256 private constant HALVING_SERIES         = 48_000_000e18;
     uint256 public  constant HALVING_PERIOD         = 2 * 365 days;
     uint256 public  constant EMISSION_PERIODS       = 4;
     uint256 public  constant EMISSION_LENGTH        = EMISSION_PERIODS * HALVING_PERIOD;
     uint256 private constant BASE_REWARD_PER_SEC    = BASE_REWARDS / EMISSION_LENGTH;
     uint256 private constant BONUS_REWARD_PER_SEC   = (HALVING_SERIES / 2) / HALVING_PERIOD;
-    /// @notice The opening rate: base + first-period bonus (15.5M a year), in wei per second.
+    /// @notice The opening rate: base + first-period bonus (23.25M a year), in wei per second.
     uint256 public  constant INITIAL_REWARD_PER_SEC = BASE_REWARD_PER_SEC + BONUS_REWARD_PER_SEC;
 
     uint256 public  constant MAX_STAKE_PER_WALLET = 30_000_000e18;
 
     // Emission is throttled, not gated, below this weight. One wei staked alone would otherwise
     // absorb the ENTIRE schedule for as long as it is the only position — 30 days of solitude is
-    // ~1.4% of the whole 90,000,000 budget at the opening rate, bought for one wei. Below the
+    // ~1.4% of the whole 135,000,000 budget at the opening rate, bought for one wei. Below the
     // mark the rate is scaled
     // by `weight / MIN_EMISSION_WEIGHT`, so a dust pool earns dust while a genuinely small pool
     // earns proportionally. A hard cut-off here would have been worse than the problem it solves:
@@ -734,6 +735,8 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///         rest to `totalBadDebt`, where `absorbBadDebt` can cover it. Without it the shortfall
     ///         stays inside the floored `owed()` and no recapitalisation reaches it. A position
     ///         above water, or without debt, is only re-checkpointed.
+    ///         Unlike that exit, the write-off is not the holder's choice: a credit already
+    ///         deferred to the position (`pendingRewards`) stays owed to it, as after a liquidation.
     /// @param user_ the position to sync
     function syncEquity(address user_) external {
         if (!emergencyMode) revert Staking__EmergencyNotActive();
@@ -1658,15 +1661,15 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///      form (see the constants block). O(1): one division, two shifts, three multiplications.
     ///      Strictly increasing inside the programme: within a period it grows linearly at
     ///      `RB + (R0 >> p)`. At each 2-year turn the remainder the floored bonus rate left
-    ///      behind (2,176,000 / 1,088,000 / 544,000 wei) is folded into the `S − (S >> p)`
+    ///      behind (3,264,000 / 1,632,000 / 32,352,000 wei) is folded into the `S − (S >> p)`
     ///      term, a jump UP that keeps the bonus on the exact geometric series. The close folds
-    ///      the last bonus remainder (31,808,000 wei) and the floored base's (197,376,000 wei),
+    ///      the last bonus remainder (47,712,000 wei) and the floored base's (43,776,000 wei),
     ///      so it reads exactly BASE_REWARDS + S − (S >> EMISSION_PERIODS) = TOTAL_REWARDS. The
     ///      clamp is the closed form at p = EMISSION_PERIODS with the whole base, not the
     ///      budget, so it cannot step the curve down.
-    ///      `unchecked` is safe: dt < EMISSION_LENGTH (< 2.6e8 s), so RB·dt < BASE_REWARDS (6e25),
-    ///      (R0 >> p)·(dt − p·PERIOD) ≤ R0·PERIOD ≤ S / 2 (1.6e25) and S − (S >> p) ≤ S (3.2e25):
-    ///      the sum is < 1.1e26 < 2^87. `p·PERIOD ≤ dt` and `S >> p ≤ S`, so nothing underflows.
+    ///      `unchecked` is safe: dt < EMISSION_LENGTH (< 2.6e8 s), so RB·dt < BASE_REWARDS (9e25),
+    ///      (R0 >> p)·(dt − p·PERIOD) ≤ R0·PERIOD ≤ S / 2 (2.4e25) and S − (S >> p) ≤ S (4.8e25):
+    ///      the sum is < 1.7e26 < 2^88. `p·PERIOD ≤ dt` and `S >> p ≤ S`, so nothing underflows.
     function _emittedAt(uint256 x) internal view returns (uint256) {
         if (x <= emissionStart) return 0;
         if (x >= emissionEnd)   return BASE_REWARDS + HALVING_SERIES - (HALVING_SERIES >> EMISSION_PERIODS);
@@ -2098,8 +2101,11 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///      `balance + totalBadDebt + unrecordedLoss >= owed` always holds. Attribution,
     ///      liquidation or the borrower's emergency exit records it. Netting it hid an insolvency the claimants then paid first-come-first-
     ///      served: `isSolvent()` read true while the last staker could not exit.
+    ///      The reserve counts net of `stakedOverdraw`: the attribution that settles an overdraw
+    ///      takes it from the reserve first, so that part of the reserve is not a claim, and only
+    ///      the overdraw past the reserve reads as a deficit before it is recorded.
     function _owed() internal view returns (uint256 owed_) {
-        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve;
+        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);
         uint256 ledgerNet = _sub0(ledgerSum, totalDebt);
         owed_ = ledgerNet + _sub0(totalRewardDistributed, totalRewardsPaid);
     }
@@ -2417,8 +2423,12 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         if (totalStaked == 0) return totalDebt > 0 ? type(uint256).max : 0;
         return ML.mulDiv(totalDebt, WAD, totalStaked);
     }
-    /// @notice The largest amount `borrow` would accept from `user_` right now; 0 while `borrow`
-    ///         is closed: paused, in an emergency, or under a hard breach.
+    /// @notice The largest amount `borrow` accepts from `user_` on the book as it reads right now;
+    ///         0 while `borrow` is closed: paused, in an emergency, or under a hard breach. It
+    ///         does not model the maintenance sweep `borrow` runs first: when that sweep books
+    ///         another position's loss and leaves the book short, `borrow` reverts with
+    ///         `Staking__InvariantBreached` although this read a positive amount
+    ///         (docs/KNOWN_ISSUES.md).
     /// @param  user_ any position
     /// @return m min(LTV room on the projected stake, protocol utilisation room)
     function maxBorrowOf(address user_) external view returns (uint256 m) {

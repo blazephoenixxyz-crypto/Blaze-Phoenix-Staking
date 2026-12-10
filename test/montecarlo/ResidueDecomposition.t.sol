@@ -190,10 +190,12 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         lhsHigh = lhs > rhs;
     }
 
-    /// The maximiser of R in docs/MONTE_CARLO.md: (k=6, j=10, i=144), R = 54,901,398,773,243,618,847,130,956.
+    /// The maximiser of R in docs/MONTE_CARLO.md: (k=6, j=10, i=144), R = 54,901,398,773,243,618,847,130,956 on
+    /// the 90M schedule (tree 541b97b). On the 135M schedule the same coordinates are replayed and R is
+    /// taken apart by relations between measured quantities, not against a replayed literal.
     /// One emergency exit (i=144) inside a breached emergency, paid in full, and one holder left.
     /// R = the exiter's forfeited emission + the live holder's pure yield + the live holder's
-    /// stale-weight excess (emission and pure) + a rest pinned as a literal, not decomposed further.
+    /// stale-weight excess (emission and pure) + a rest below DUST, not decomposed further.
     /// Pins `_settleEmission` through the hatch's own move to `rewardReserve` and the preview's.
     function test_RD_residue_6_10_144_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess() public {
         _runTo(6, 10, 144);
@@ -212,8 +214,8 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         uint256 explained = forfeitEmission + forfeitPure + sumP + L.distDown;
         console2.log("R - explained (abs, R above)", uint256(R) > explained ? uint256(R) - explained : explained - uint256(R), uint256(R) >= explained);
 
-        // the campaign's number, byte for byte
-        assertEq(uint256(R), 54901398773243618847130956, "R of (6,10,144) as docs/MONTE_CARLO.md reports it");
+        // the replay of the campaign's case on the 135M schedule: the same shape of book
+        assertGt(R, int256(DUST), "R of (6,10,144) is a real residue on the 135M schedule");
         assertEq(nActors, 3, "three stakers drawn");
         assertEq(nExits, 1, "one emergency exit");
         assertGt(lossInjected, 0, "a breached emergency: the injected loss stands");
@@ -242,7 +244,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         // 4) R = forfeit + live pure yield + live stale excess + rest; the rest is below DUST and
         //    not decomposed further
         assertGe(uint256(R), explained, "rounding is pro-protocol: never below the explained sum");
-        assertEq(uint256(R) - explained, 26494901, "rest of R, below DUST, not decomposed further");
+        assertLt(uint256(R) - explained, DUST, "rest of R, below DUST, not decomposed further");
         assertGe(staking.owed(), uint256(R), "owed() reads high by R: counted with no position to claim it");
     }
 

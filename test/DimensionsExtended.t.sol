@@ -265,7 +265,7 @@ contract DimensionsExtendedTest is Base {
 
     function test_Dim12_RewardAccrualFreezesExactlyAtEmissionEndEvenIfTouchedYearsLate() public {
         vm.prank(admin);
-        staking.fundEmission(90_000_000e18);
+        staking.fundEmission(135_000_000e18);
 
         vm.prank(alice); staking.deposit(1_000e18, 90); // sole staker -> owns the whole denominator
         // Her commitment is normalised when it lapses, as any transaction's lock window does; left
@@ -294,38 +294,38 @@ contract DimensionsExtendedTest is Base {
 
     // ─── Dimension 13 — the emission curve itself (8 years: linear base + biennial-halving bonus) ─
     // The period-boundary anchors are EXACT by construction (the partial term is zero there, the
-    // 32M bonus series is divisible by 2^4, and the base floor loses the same 49 344 000 wei in
+    // 48M bonus series is divisible by 2^4, and the base floor loses the same 10 944 000 wei in
     // every period), so these are assertEq, not approx: any drift in the closed form is a hard
     // failure, not noise. The literals are derived apart from the contract (the closed form
     // restated from the specification, evaluated in Python):
     //   PERIOD = 2·365 days = 63 072 000 s, programme = 4 periods,
-    //   RB = ⌊60M / (4·PERIOD)⌋ = 237 823 439 878 234 398 wei/s (the base, never halved),
-    //   RX = ⌊16M / PERIOD⌋     = 253 678 335 870 116 692 wei/s (the bonus, halved per period),
-    //   end of period k (k = 1..3): 15M·k − 49 344 000·k + 32M·(1 − 2^-k) = 31M, 54M, 73M less
-    //   49 344 000·k wei; the close returns 90M exactly;
-    //   halfway through period k (years 1, 3, 5, 7): 15.5M, 42.5M, 63.5M, 81.5M less
-    //   25 760 000, 74 560 000, 123 632 000, 188 608 000 wei.
+    //   RB = ⌊90M / (4·PERIOD)⌋ = 356 735 159 817 351 598 wei/s (the base, never halved),
+    //   RX = ⌊24M / PERIOD⌋     = 380 517 503 805 175 038 wei/s (the bonus, halved per period),
+    //   end of period k (k = 1..3): 22.5M·k − 10 944 000·k + 48M·(1 − 2^-k) = 46.5M, 81M, 109.5M less
+    //   10 944 000·k wei; the close returns 135M exactly;
+    //   halfway through period k (years 1, 3, 5, 7): 23.25M, 63.75M, 95.25M, 122.25M less
+    //   7 104 000, 54 512 000, 89 584 000, 124 928 000 wei.
     function test_Dim13_EmissionCurveHalvingAnchors() public view {
         uint256 start  = staking.emissionStart();
         uint256 period = 63_072_000;                        // 2 · 365 days, the published period
 
         assertEq(staking.emissionEnd(), start + 4 * period, "the programme closes after four periods (8 years)");
         assertEq(staking.emittedAt(start), 0, "curve starts at zero");
-        assertEq(staking.emittedAt(start + period),     30_999_999_999_999_999_950_656_000, "year 2: 31M less the base floor");
-        assertEq(staking.emittedAt(start + 2 * period), 53_999_999_999_999_999_901_312_000, "year 4: 54M less the base floor");
-        assertEq(staking.emittedAt(start + 3 * period), 72_999_999_999_999_999_851_968_000, "year 6: 73M less the base floor");
-        assertEq(staking.emittedAt(start + 4 * period), 90_000_000e18, "year 8, the close: 90M, the whole budget");
-        assertEq(staking.emittedAt(start + 4 * period + 365 days), 90_000_000e18,
+        assertEq(staking.emittedAt(start + period),     46_499_999_999_999_999_989_056_000, "year 2: 46.5M less the base floor");
+        assertEq(staking.emittedAt(start + 2 * period), 80_999_999_999_999_999_978_112_000, "year 4: 81M less the base floor");
+        assertEq(staking.emittedAt(start + 3 * period), 109_499_999_999_999_999_967_168_000, "year 6: 109.5M less the base floor");
+        assertEq(staking.emittedAt(start + 4 * period), 135_000_000e18, "year 8, the close: 135M, the whole budget");
+        assertEq(staking.emittedAt(start + 4 * period + 365 days), 135_000_000e18,
             "the curve is flat after the close");
 
         // Mid-period the curve is linear at RB + (RX >> p); the floors show in the last wei.
-        assertEq(staking.emittedAt(start + period / 2), 15_499_999_999_999_999_974_240_000,
+        assertEq(staking.emittedAt(start + period / 2), 23_249_999_999_999_999_992_896_000,
             "year 1, halfway through period 0 at RB + RX");
-        assertEq(staking.emittedAt(start + period + period / 2), 42_499_999_999_999_999_925_440_000,
+        assertEq(staking.emittedAt(start + period + period / 2), 63_749_999_999_999_999_982_768_000,
             "year 3, halfway through period 1 at RB + (RX >> 1)");
-        assertEq(staking.emittedAt(start + 2 * period + period / 2), 63_499_999_999_999_999_876_368_000,
+        assertEq(staking.emittedAt(start + 2 * period + period / 2), 95_249_999_999_999_999_956_464_000,
             "year 5, halfway through period 2 at RB + (RX >> 2)");
-        assertEq(staking.emittedAt(start + 3 * period + period / 2), 81_499_999_999_999_999_811_392_000,
+        assertEq(staking.emittedAt(start + 3 * period + period / 2), 122_249_999_999_999_999_937_840_000,
             "year 7, halfway through period 3 at RB + (RX >> 3)");
     }
 }

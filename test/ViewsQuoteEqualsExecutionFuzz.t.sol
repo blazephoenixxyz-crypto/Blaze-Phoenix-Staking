@@ -35,7 +35,7 @@ contract ViewsQuoteEqualsExecutionFuzzTest is Base {
     function _book(Book memory k) internal {
         uint256 t0 = this.clockTs();
         uint256 n0 = this.clockBlock();
-        // 30M, below the 36M the curve emits in three years: from year 2.5 on the reserve runs dry,
+        // 30M, below the 63.75M the curve emits in three years: from about year 1.3 on the reserve runs dry,
         // so the fuzzed window also crosses the reserve clamp the quote has to follow
         vm.prank(admin); staking.fundEmission(30_000_000e18);
         vm.prank(alice); staking.deposit(k.a, k.lockA);
