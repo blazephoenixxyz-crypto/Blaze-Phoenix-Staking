@@ -28,6 +28,16 @@ In scope: the contracts in this repository (`BlazePhoenixStaking`,
 itself, RPC providers, and front-ends — but a vulnerability in how *this
 contract* consumes them is in scope.
 
+**The staking phase of the bug bounty programme has concluded.** The programme
+now focuses on the developer surfaces (the SDK, the MCP server and agent
+surfaces, the Hermes plugin and the public API) through the close on 4 December
+2026, 23:59 UTC (see
+[Blaze-Phoenix-Dex `SECURITY.md`](https://github.com/blazephoenixxyz-crypto/Blaze-Phoenix-Dex/blob/main/SECURITY.md)).
+Reports on the DEX, staking or website submitted before 1 December 2026,
+00:00 UTC remain eligible under the published table; reports submitted after
+that are handled as responsible disclosure, outside the table. Safe harbour
+covers good-faith research on these contracts through the close.
+
 Behaviour that is by design, accepted limits and further out-of-scope classes are
 listed in [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md).
 
@@ -107,10 +117,9 @@ eyes rather than discover the terms after doing the work:
    liquid at the time of writing, so the value of an award at the moment it is
    granted is not something we can promise. What we can promise is the quantity
    and the schedule.
-2. **Payouts begin after October 2026.** Reports are accepted, triaged and
-   acknowledged from now; settlement of awards starts after that date. If that
-   timing does not suit you, waiting is an entirely reasonable choice — the
-   scope is not going anywhere.
+2. **Payouts begin after October 2026.** Reports eligible for an award (see
+   Scope) are accepted, triaged and acknowledged; settlement of awards starts
+   after that date.
 3. **Severity is our assessment, and we will show our reasoning.** Where we
    disagree with a reporter's rating we will say why in writing rather than
    silently downgrading.
