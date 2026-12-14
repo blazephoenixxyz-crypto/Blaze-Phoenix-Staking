@@ -25,7 +25,7 @@ contract LapsedLockSplitTest is Base {
     /// `borrower`, carol borrows at t0, so interest (the pure-yield flow) runs over the window.
     /// Nobody touches anything between t0 and the settle, so the denominators hold still.
     function _fixture(bool emission, bool borrower) internal returns (uint256 t0, uint256 tu) {
-        if (emission) { vm.prank(admin); staking.fundEmission(90_000_000e18); }
+        if (emission) { vm.prank(admin); staking.fundEmission(135_000_000e18); }
         uint256 start = staking.emissionStart();
         token.mint(dave, S);
         vm.prank(dave); token.approve(address(staking), type(uint256).max);
@@ -49,6 +49,10 @@ contract LapsedLockSplitTest is Base {
         assertTrue(expired, "fixture: the lock lapsed and nobody touched it");
         assertEq(bps, BASE_BPS, "lockInfoOf reads 1.00x, what the settle pays after unlockTime");
         quoteA = staking.pendingRewards(alice) + staking.pendingPureYield(alice);
+        (paidA, paidD) = _claimBoth();
+    }
+
+    function _claimBoth() internal returns (uint256 paidA, uint256 paidD) {
         uint256 a0 = token.balanceOf(alice);
         uint256 d0 = token.balanceOf(dave);
         vm.prank(dave);  staking.claimRewards();
@@ -120,7 +124,7 @@ contract LapsedLockSplitTest is Base {
     /// and what dave's weight earned over the tail [tu, t1] (views only; nothing else is touched).
     function _shrinkingBook(bool poke) internal returns (uint256 gainA, uint256 tailD) {
         address q = address(0x51C0);
-        vm.prank(admin); staking.fundEmission(90_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         token.mint(dave, S); token.mint(q, 20 * S);
         vm.prank(dave); token.approve(address(staking), type(uint256).max);
         vm.prank(q);    token.approve(address(staking), type(uint256).max);
@@ -163,6 +167,65 @@ contract LapsedLockSplitTest is Base {
         assertGt(x, y + DUST, "a shrinking book shifts part of the tail onto the lapsed boost");
         assertLe(x - y, bound + DUST, "never more than the lapsed boost earned over the tail");
     }
+
+    function _registered(address who) internal view returns (bool) {
+        (address[] memory l,) = staking.getLockers(0, 64);
+        for (uint256 i; i < l.length; ++i) if (l[i] == who) return true;
+        return false;
+    }
+
+    /// One run of the late-debt fixture: dave (S, 1.00x from t0) and alice (S, LOCK days from t0),
+    /// with no debt in the book until carol borrows S ten minutes after alice's unlock. A filler with a
+    /// running 2555-day lock transacts one second before the unlock, so the borrow, inside one
+    /// maintenance gap unit (15 minutes) of it, carries a lock sweep of one probe, spent on a running
+    /// lock. With `poke`, alice is touched at her
+    /// unlock instant. Returns alice's pure yield and dave's over the window, settled at t1.
+    function _lateDebt(bool poke) internal returns (uint256 t0, uint256 tu, uint256 t1, uint256 paidA, uint256 paidD) {
+        address f = address(0xF111);
+        token.mint(f, S);
+        vm.prank(f); token.approve(address(staking), type(uint256).max);
+        (t0, tu) = _fixture(false, false);
+        vm.prank(carol); staking.deposit(10 * S, 2555);
+        vm.prank(f); staking.deposit(S / 1_000_000, 2555);
+        vm.warp(tu - 1); vm.roll(block.number + 20);
+        vm.prank(f); staking.claimRewards();
+        vm.warp(tu); vm.roll(block.number + 1);
+        if (poke) { vm.prank(keeper); staking.pokeExpiredLock(alice); }
+        vm.warp(tu + 10 minutes); vm.roll(block.number + 1);
+        assertEq(staking.totalInterestAccruedGlobal(), 0, "fixture: no debt before the unlock");
+        vm.prank(carol); staking.borrow(S);
+        assertEq(_registered(alice), !poke, "fixture: the borrow's sweep did not reach alice");
+        t1 = tu + 180 days;
+        if (!poke) {
+            (, paidA, paidD) = _settle(t1);
+        } else {
+            vm.warp(t1); vm.roll(block.number + 20);
+            (paidA, paidD) = _claimBoth();
+        }
+    }
+
+    /// documents. Pure yield flows on interest, and the split apportions its window on time: exact
+    /// while the debt holds still inside the window. Here the book carried no debt until after
+    /// the unlock, so every wei of the window's pure yield accrued at 1.00x; the time split still
+    /// credits the share (tu - t0) / (t1 - t0) of it at the lapsed boost, which the position
+    /// collects. Debt that grows inside the window moves part of the post-unlock interest onto the
+    /// lapsed boost; debt that shrinks moves it the other way. The payout stays below the lapsed
+    /// boost's share, and touching the position at its unlock ends it. A split that puts the unlock
+    /// at the checkpoint turns this red.
+    function test_LOCKSTALE_documents_debtOpenedAfterTheUnlockIsSplitOnTime() public {
+        uint256 snap = vm.snapshotState();
+        (uint256 t0, uint256 tu, uint256 t1, uint256 x, uint256 xD) = _lateDebt(false);
+        vm.revertToState(snap);
+        (,,, uint256 y,) = _lateDebt(true);
+        uint256 b = staking.boostByDays(LOCK);
+        assertGt(xD, DUST, "fixture: pure yield flowed after the unlock");
+        // untouched, alice is dave's 1.00x unit times the boost on the clock's share of the window
+        assertApproxEqAbs(x, xD * (b * (tu - t0) + BASE_BPS * (t1 - tu)) / (BASE_BPS * (t1 - t0)), DUST,
+            "the window is split on time, not on the flow");
+        assertGt(x, y + DUST, "interest that only flowed after the unlock is partly paid at the lapsed boost");
+        assertLe(x, y * b / BASE_BPS + DUST, "never more than the lapsed boost's share");
+        emit log_named_decimal_uint("untouched over touched-at-unlock (BZPX)", x - y, 18);
+    }
 }
 
 /// @notice LOCK-STALE in a populated book. Ten staggered lockers (1M each, 90..180 days) and one
@@ -192,7 +255,7 @@ contract LockExpiryStaleWeightTest is Base {
     }
 
     function _run(uint256 n, uint256 gap, uint256 tail, bool ideal) internal returns (R memory r) {
-        vm.prank(admin); staking.fundEmission(90_000_000e18);
+        vm.prank(admin); staking.fundEmission(135_000_000e18);
         uint256 t0 = vm.getBlockTimestamp();   // via_ir may re-read TIMESTAMP after a warp
         _mk(committed, STAKE, 2555);
         for (uint256 i = 0; i < n; i++) _mk(_locker(i), STAKE, baseDays + 10 * i);

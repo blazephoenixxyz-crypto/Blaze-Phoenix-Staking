@@ -134,16 +134,16 @@ contract EventPayloadsTest is Base {
 
     function test_E_UndistributedEmissionSwept_empty_first_year() public {
         vm.prank(admin);
-        staking.fundEmission(90_000_000e18);
+        staking.fundEmission(135_000_000e18);
         _warp(365 days);                           // the first year runs with an empty pool
         _stake(alice, 10_000e18, 90);              // sole weight from emissionStart + 1 year to emissionEnd
         T = staking.emissionEnd();
         vm.warp(T);
         // The schedule closes at exactly the budget (no tail), so the residue is the empty year's
-        // scheduled emission: E(start + 365 days) = R0 · 365 days, R0 = ⌊60M / 2920 days⌋ + ⌊16M / 730 days⌋
-        // = 491 501 775 748 351 090 wei/s, i.e. 15.5M − 25 760 000 wei (derived in Python).
+        // scheduled emission: E(start + 365 days) = R0 · 365 days, R0 = ⌊90M / 2920 days⌋ + ⌊24M / 730 days⌋
+        // = 737 252 663 622 526 636 wei/s, i.e. 23.25M − 7 104 000 wei (derived in Python).
         _expect();
-        emit BlazePhoenixStaking.UndistributedEmissionSwept(treasury, 15_499_999_999_999_999_974_240_000);
+        emit BlazePhoenixStaking.UndistributedEmissionSwept(treasury, 23_249_999_999_999_999_992_896_000);
         vm.prank(admin);
         staking.sweepUndistributedEmission();
     }
@@ -349,8 +349,8 @@ contract EventPayloadsTest is Base {
         assertEq(tbe, (uint256(10_000e18) * _boost(365)) / 10_000, "sole weight");
         uint256 acc0 = staking.accRewardPerShare();
         uint256 lrt = staking.lastRewardTime();
-        // Period 0 of the curve: R0 = ⌊60M / 2920 days⌋ (base) + ⌊16M / 730 days⌋ (bonus) wei/s, linear in time.
-        uint256 reward = (uint256(60_000_000e18) / 2920 days + uint256(16_000_000e18) / 730 days) * (T - lrt);
+        // Period 0 of the curve: R0 = ⌊90M / 2920 days⌋ (base) + ⌊24M / 730 days⌋ (bonus) wei/s, linear in time.
+        uint256 reward = (uint256(90_000_000e18) / 2920 days + uint256(24_000_000e18) / 730 days) * (T - lrt);
         uint256 rr = staking.rewardReserve();
         if (reward > rr) reward = rr;
         uint256 acc1 = acc0 + (reward * 1e18) / tbe;

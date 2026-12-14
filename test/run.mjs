@@ -201,8 +201,15 @@ await test('emission: fund once, accrue, claim pays out', async () => {
   ok(r.ok, `incremental fund succeeds (${r.revert})`);
   eq(await staking.call('totalEmissionFunded'), E18(15_000_000), 'totalEmissionFunded accumulates');
   eq(await staking.call('rewardReserve'), E18(15_000_000), 'rewardReserve accumulates');
-  r = await staking.send(admin, 'fundEmission', [E18(90_000_000)]);
-  ok(!r.ok && r.revert === 'Staking__CapExceeded', `over-cap fund -> CapExceeded (${r.revert})`);
+  // the cap is the published budget to the wei: 135M - 15M + 1 wei is refused, 135M - 15M fills it,
+  // and then 1 wei more is refused
+  r = await staking.send(admin, 'fundEmission', [E18(120_000_000) + 1n]);
+  ok(!r.ok && r.revert === 'Staking__CapExceeded', `135M + 1 wei cumulative -> CapExceeded (${r.revert})`);
+  r = await staking.send(admin, 'fundEmission', [E18(120_000_000)]);
+  ok(r.ok, `funding up to exactly 135M succeeds (${r.revert})`);
+  eq(await staking.call('totalEmissionFunded'), E18(135_000_000), 'totalEmissionFunded reaches 135M exactly');
+  r = await staking.send(admin, 'fundEmission', [1n]);
+  ok(!r.ok && r.revert === 'Staking__CapExceeded', `1 wei past 135M -> CapExceeded (${r.revert})`);
   await staking.send(alice, 'deposit', [E18(1_000_000), 365]);
   chain.warp(30n * DAY); chain.mine(2);
   const pending = await staking.call('pendingRewards', [alice.hex]);

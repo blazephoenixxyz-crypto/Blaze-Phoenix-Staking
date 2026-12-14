@@ -117,9 +117,9 @@ eyes rather than discover the terms after doing the work:
    liquid at the time of writing, so the value of an award at the moment it is
    granted is not something we can promise. What we can promise is the quantity
    and the schedule.
-2. **Payouts begin after October 2026.** Reports eligible for an award (see
-   Scope) are accepted, triaged and acknowledged; settlement of awards starts
-   after that date.
+2. **Payouts begin after the 15 January 2027 launch.** Reports eligible for an
+   award (see Scope) are accepted, triaged and acknowledged; settlement of
+   awards starts after that date.
 3. **Severity is our assessment, and we will show our reasoning.** Where we
    disagree with a reporter's rating we will say why in writing rather than
    silently downgrading.

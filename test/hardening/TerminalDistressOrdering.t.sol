@@ -103,10 +103,10 @@ contract TerminalDistressOrderingTest is Base {
     /// `stakedOverdraw`. Paused, so the maintenance window does not attribute carol in the same tx
     /// and the carried overdraw is observable. A saturating debit there drops the excess from the
     /// identity and `conserves` reverts the exit. The schedule closes at exactly the budget and
-    /// leaves no tail, so the residue is an empty first year's emission, 15.5M − 25 760 000 wei.
+    /// leaves no tail, so the residue is an empty first year's emission, 23.25M − 7 104 000 wei.
     function test_TERMDISTRESS_pureStakerWithdrawPastTotalStakedCarriesTheOverdraw() public {
         vm.prank(admin);
-        staking.fundEmission(90_000_000e18);
+        staking.fundEmission(135_000_000e18);
         vm.warp(vm.getBlockTimestamp() + 365 days);   // the empty first year: its emission is the residue
         vm.prank(alice);
         staking.deposit(10_000e18, 90);
