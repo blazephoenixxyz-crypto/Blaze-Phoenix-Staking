@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {EmissionShareHandler} from "./EmissionShareInvariant.t.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice I7 for the reward debts: `_checkpoint` rounds `rewardDebt` and `pureYieldDebt` UP.
 ///
@@ -41,7 +42,7 @@ contract DebtRoundsUpTest is Base {
     function _assertWhole(string memory tag) internal view {
         assertLe(staking.totalRewardsPaid(), staking.totalRewardDistributed(), string.concat(tag, ": paid above distributed"));
         assertGe(
-            token.balanceOf(address(staking)),
+            Pot.held(staking),
             staking.totalStaked() + staking.rewardReserve() + staking.protocolReserve(),
             string.concat(tag, ": balance below principal plus reserves")
         );

@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice AN OVERDRAW THE RESERVE COVERS READS SOLVENT.
 ///
@@ -175,7 +176,7 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
                 assertEq(staking.totalStaked(), arriving[i], "setup: the book holds the arriving stake");
                 assertEq(staking.stakedOverdraw(), overdraw, "setup: the overdraw persists");
                 assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded");
-                uint256 balance = token.balanceOf(address(staking));
+                uint256 balance = Pot.held(staking);
 
                 // Covered side: owed is the balance, to the wei (the two exact reads carry the test).
                 BlazePhoenixStaking.SolvencyReport memory r = staking.solvency();

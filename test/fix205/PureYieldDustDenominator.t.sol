@@ -84,7 +84,7 @@ contract PureYieldDustDenominatorTest is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20PY();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(bob); _fund(mallory); _fund(carol);
     }
 

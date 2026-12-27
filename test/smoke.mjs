@@ -1,5 +1,5 @@
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED } from './lib.mjs';
 
 const art = compileAll();
 const chain = await Chain.create();
@@ -13,7 +13,7 @@ await token.send(admin, 'mint', [alice.hex, E18(1000)]);
 const bal = await token.call('balanceOf', [alice.hex]);
 console.log('alice bal =', bal.toString(), bal === E18(1000) ? 'OK' : 'FAIL');
 
-const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
 console.log('staking at', staking.addr.toString());
 console.log('VERSION =', await staking.call('VERSION'));
 console.log('MIN_LOCK_DAYS =', (await staking.call('MIN_LOCK_DAYS')).toString());
