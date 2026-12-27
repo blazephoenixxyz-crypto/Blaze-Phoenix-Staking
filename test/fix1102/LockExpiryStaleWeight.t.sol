@@ -119,24 +119,24 @@ contract LapsedLockSplitTest is Base {
     }
 
     /// One run of the shrinking-book fixture: alice (S, LOCK days) and dave (S, 2555 days, running
-    /// throughout) beside a large holder q (20 S, 90 days) who exits one day before alice's unlock.
+    /// throughout) beside a large holder q (15 S, 90 days) who exits one day before alice's unlock.
     /// With `poke`, alice is touched at her unlock instant. Returns alice's emission over the run
     /// and what dave's weight earned over the tail [tu, t1] (views only; nothing else is touched).
     function _shrinkingBook(bool poke) internal returns (uint256 gainA, uint256 tailD) {
         address q = address(0x51C0);
         vm.prank(admin); staking.fundEmission(135_000_000e18);
-        token.mint(dave, S); token.mint(q, 20 * S);
+        token.mint(dave, S); token.mint(q, 15 * S);
         vm.prank(dave); token.approve(address(staking), type(uint256).max);
         vm.prank(q);    token.approve(address(staking), type(uint256).max);
         uint256 t0 = staking.emissionStart() + 10 days;
         vm.warp(t0); vm.roll(block.number + 1);
         vm.prank(dave);  staking.deposit(S, 2555);
-        vm.prank(q);     staking.deposit(20 * S, 90);
+        vm.prank(q);     staking.deposit(15 * S, 90);
         vm.prank(alice); staking.deposit(S, LOCK);
         (, uint256 tu,,) = staking.lockInfoOf(alice);
         uint256 a0 = token.balanceOf(alice);
         vm.warp(tu - 1 days); vm.roll(block.number + 20);
-        vm.prank(q); staking.withdraw(20 * S);
+        vm.prank(q); staking.withdraw(15 * S);
         vm.warp(tu); vm.roll(block.number + 1);
         uint256 qD = staking.pendingRewards(dave);
         if (poke) { vm.prank(keeper); staking.pokeExpiredLock(alice); }

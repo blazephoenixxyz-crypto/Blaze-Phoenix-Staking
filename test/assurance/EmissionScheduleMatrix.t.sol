@@ -33,6 +33,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract EmissionScheduleMatrixTest is Base {
     uint256 internal constant START = 1_900_000_000;                   // Base.setUp deploys here
@@ -282,7 +283,7 @@ contract EmissionScheduleMatrixTest is Base {
         vm.prank(admin); staking.fundEmission(TOTAL);
         assertEq(staking.totalEmissionFunded(), TOTAL);
         assertEq(staking.rewardReserve(), TOTAL);
-        assertEq(token.balanceOf(address(staking)), TOTAL, "the tokens arrived");
+        assertEq(Pot.held(staking), TOTAL, "the tokens arrived");
     }
 
     function test_FundEmissionRefusesTotalRewardsPlusOneWei() public {
@@ -482,7 +483,7 @@ contract EmissionScheduleHandler is Test {
         lockDays = bound(lockDays, 90, avail);
         amount = bound(amount, 1, 1_000_000e18);                     // from dust (throttled) to whale
         (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(a);
-        if (staked + amount > 30_000_000e18) return;                 // MAX_STAKE_PER_WALLET
+        if (staked + amount > 15_000_000e18) return;                 // MAX_STAKE_PER_WALLET
         vm.prank(a); staking.deposit(amount, lockDays);
     }
 

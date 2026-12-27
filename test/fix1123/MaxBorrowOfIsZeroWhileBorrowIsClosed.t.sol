@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice `maxBorrowOf` answers "the largest amount `borrow` would accept right now". `borrow`
 ///         is closed while paused, in an emergency and under a hard breach (`backing + DUST <
@@ -31,15 +32,15 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
 
     /// An external loss of the pot reads the same to `_hardBreach()` as a recorded one.
     function _breach() internal {
-        pot = token.balanceOf(address(staking));
-        vm.prank(address(staking));
-        token.transfer(SINK, pot);
+        pot = Pot.held(staking);
+        Pot.loseTo(staking, pot, SINK);
         assertLt(staking.backing() + DUST, staking.owed(), "setup: hard breach");
     }
 
     function _restore() internal {
+        address cell = Pot.cell(staking);
         vm.prank(SINK);
-        token.transfer(address(staking), pot);
+        token.transfer(cell, pot);
         assertTrue(staking.isSolvent(), "setup: the book is solvent again");
     }
 

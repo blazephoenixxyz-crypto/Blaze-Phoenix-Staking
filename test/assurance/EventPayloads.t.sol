@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice Axis E (event payloads). Every event of BlazePhoenixStaking, at every emit site, driven
 ///         through the real entry point and checked with
@@ -69,7 +70,7 @@ contract EventPayloadsTest is Base {
     }
 
     function _steal(uint256 x) internal {
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - x);
+        Pot.lose(staking, x);
     }
 
     /// boost(d) = 10000 + 750·d/365 + 250·d²/365²  [bps], each term floored (src line 162).
@@ -210,7 +211,7 @@ contract EventPayloadsTest is Base {
         _steal(1_000e18);
         vm.prank(carol);
         staking.tripBreaker();
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         uint256 tpe = staking.totalPositiveEquity();
         assertLt(pot, tpe, "setup: haircut must engage");
         // eCorr = tpe − tracked + payout = tpe (alice untouched since her deposit, no debt).

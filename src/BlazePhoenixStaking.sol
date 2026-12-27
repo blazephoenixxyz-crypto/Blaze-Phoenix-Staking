@@ -16,6 +16,7 @@
 pragma solidity 0.8.28;
 
 import {BlazePhoenixMathLib as ML} from "./BlazePhoenixMathLib.sol";
+import {BlazePhoenixCustody as Custody} from "./BlazePhoenixCustody.sol";
 import {AccessControl}              from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Pausable}                   from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuard}            from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -216,7 +217,9 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     /// @notice The opening rate: base + first-period bonus (23.25M a year), in wei per second.
     uint256 public  constant INITIAL_REWARD_PER_SEC = BASE_REWARD_PER_SEC + BONUS_REWARD_PER_SEC;
 
-    uint256 public  constant MAX_STAKE_PER_WALLET = 30_000_000e18;
+    // Below the token's wallet cap W, so a staker can always hold a whole position. A payment the
+    // receiver cannot hold is not refused: custody delivers what fits and parks the rest (E2). The deploy script measures W and refuses a token below this cap.
+    uint256 public  constant MAX_STAKE_PER_WALLET = 15_000_000e18;
 
     // Emission is throttled, not gated, below this weight. One wei staked alone would otherwise
     // absorb the ENTIRE schedule for as long as it is the only position — 30 days of solitude is
@@ -262,9 +265,9 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     // clamp); this closes the one path a borrower controls directly.
     uint256 private constant MAX_PROTOCOL_UTIL_WAD = 0.75e18;
 
-    // Dust allowance for the one-sided conservation guard (1e-8 BZPX). mulDiv rounds DOWN,
-    // so the contract structurally accumulates >= what it owes; this only covers exotic
-    // rounding on the dangerous (shortfall) side.
+    // Dust allowance (1e-8 BZPX). `_conservationCheck` applies it on BOTH sides: a call that leaves
+    // the contract up by more than this is refused like one that leaves it short. One-sided only
+    // in `_hardBreach` and in the pay-or-defer test, where a surplus is never a breach.
     uint256 private constant CONSERVATION_DUST    = 1e10;
 
     uint256 public  constant EMERGENCY_GRACE_PERIOD = 30 days; // retained for telemetry/UX
@@ -516,7 +519,9 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         if (emergencyMode) revert Staking__EmergencyActive();
     }
 
-    constructor(address bzpx_, address treasury_) {
+    /// @param cellCap_ the most one custody address may hold: the token's per-wallet cap, measured
+    ///        at deployment (`type(uint256).max` for a token without one). See BlazePhoenixCustody.
+    constructor(address bzpx_, address treasury_, uint256 cellCap_) {
         if (bzpx_ == address(0) || treasury_ == address(0)) revert Staking__ZeroAddress();
         // The raw token calls treat empty returndata as success (non-standard tokens return
         // nothing), and a call to an account without code also succeeds with empty returndata.
@@ -525,6 +530,7 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         // Constructor-only: no runtime bytes.
         if (bzpx_.code.length == 0) revert Staking__TokenHasNoCode();
         bzpx          = bzpx_;
+        Custody.init(bzpx_, cellCap_);
         treasury      = treasury_;
         emissionStart = block.timestamp;
         emissionEnd   = block.timestamp + EMISSION_LENGTH;
@@ -621,7 +627,8 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///
     ///         `_updateGlobal()` runs first so every token that is still legitimately payable is
     ///         settled into the accumulator before the remainder is treated as undistributable.
-    ///         Refused when the book would read a hard breach after it.
+    ///         Refused when the book would read a hard breach after it. What the treasury wallet
+    ///         cannot hold is parked in its name by custody (E2) and collected with claimRewards().
     function sweepUndistributedEmission()
         external nonReentrant onlyRole(ROLE_ADMIN) whenNotEmergency conserves
     {
@@ -662,8 +669,9 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///         records the loss of each underwater position and `absorbBadDebt` recapitalises
     ///         it) and the protocol resumes — so the worst a spurious
     ///         trip can do is a temporary, admin-undoable pause, not a permanent freeze. Cannot
-    ///         move funds. Reverts with `Staking__NoBreach` on a solvent book.
-    function tripBreaker() external {
+    ///         move funds. Reverts with `Staking__NoBreach` on a solvent book. `nonReentrant`: the
+    ///         book is judged, and its emergency anchor taken, between doors and never inside one.
+    function tripBreaker() external nonReentrant {
         if (emergencyMode) revert Staking__EmergencyActive();
         if (!_hardBreach()) revert Staking__NoBreach();
         _enterEmergency(true);
@@ -738,7 +746,7 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     ///         Unlike that exit, the write-off is not the holder's choice: a credit already
     ///         deferred to the position (`pendingRewards`) stays owed to it, as after a liquidation.
     /// @param user_ the position to sync
-    function syncEquity(address user_) external {
+    function syncEquity(address user_) external nonReentrant {
         if (!emergencyMode) revert Staking__EmergencyNotActive();
         _attribute(user_);
         UserInfo storage u = _users[user_];
@@ -804,7 +812,6 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         // ERODED-EXIT. A borrower whose interest has outgrown its whole collateral reaches here with
         // `principal == 0 && debt > 0`. It still closes: payout 0, and the `debt > principal` branch
         // below books the debt as a loss, which is what lets `absorbBadDebt` cover it.
-        if (principal == 0 && debt == 0) revert Staking__NoStake();
         uint256 payout = _sub0(principal, debt);
 
         // Pro-rata solvency haircut (H-05 / EMG-01/02): in a BREACHED emergency the contract may
@@ -870,9 +877,7 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         delete _users[msg.sender];
         delete _rewardDeferred[msg.sender];   // deferred emission is unpaid emission: forfeited too
 
-        if (payout > 0) {
-            _pay(msg.sender, payout);
-        }
+        _pay(msg.sender, payout);   // payout 0 included: what custody parked for the caller leaves here (E2)
         emit EmergencyWithdrawn(msg.sender, payout);
     }
 
@@ -1079,6 +1084,7 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
         _autoMaintain(msg.sender);   // LOSS-FIRST
         _settlePendingRewards(msg.sender);
         _settlePendingPureYield(msg.sender);
+        _pay(msg.sender, 0);   // E2: what custody parked for the caller is offered again, due or not
         _processLockExpiry(msg.sender);
         _resync(msg.sender);
     }
@@ -2137,15 +2143,15 @@ contract BlazePhoenixStaking is AccessControl, Pausable, ReentrancyGuard {
     /// @dev The three token calls, each written once: a failed transfer reverts with the one
     ///      public error the callers already raised, so every call site reads and reverts as before.
     function _pay(address to, uint256 amount) internal {
-        if (!ML.rawTransfer(bzpx, to, amount)) revert Staking__TransferFailed();
+        Custody.pay(to, amount);
     }
 
     function _pull(uint256 amount) internal {
-        if (!ML.rawTransferFrom(bzpx, msg.sender, address(this), amount)) revert Staking__TransferFailed();
+        Custody.pull(msg.sender, amount);
     }
 
     function _balance() internal view returns (uint256) {
-        return ML.rawBalanceOf(bzpx, address(this));
+        return Custody.balance();
     }
 
     /// @dev The emission window of `u` since its last checkpoint, read once: what the position

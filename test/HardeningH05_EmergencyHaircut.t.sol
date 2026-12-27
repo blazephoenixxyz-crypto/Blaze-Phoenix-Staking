@@ -36,6 +36,7 @@ pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../src/BlazePhoenixStaking.sol";
+import {Pot} from "./Pot.sol";
 
 contract MockERC20H05 {
     string public name = "BlazePhoenix"; string public symbol = "BZPX"; uint8 public decimals = 18;
@@ -79,7 +80,7 @@ contract HardeningH05EmergencyHaircutTest is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20H05();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(alice); _fund(bob); _fund(carol); _fund(keeper);
     }
 
@@ -106,7 +107,7 @@ contract HardeningH05EmergencyHaircutTest is Test {
         vm.prank(bob);   staking.deposit(400_000e18, 90);
         vm.roll(block.number + 2);
 
-        token.burn(address(staking), 500_000e18);          // the theft: half the pot is gone
+        Pot.lose(staking, 500_000e18);          // the theft: half the pot is gone
 
         // Preconditions the whole regression rests on — assert them, don't assume them.
         assertEq(staking.backing(), 500_000e18, "pot after theft");
@@ -181,7 +182,7 @@ contract HardeningH05EmergencyHaircutTest is Test {
         vm.prank(alice); staking.borrow(400_000e18);       // debt nets against her principal
 
         assertEq(staking.backing(), 1_000_000e18, "healthy: pot == claims to the wei");
-        token.burn(address(staking), 400_000e18);          // the theft
+        Pot.lose(staking, 400_000e18);          // the theft
         assertEq(staking.backing(), 600_000e18, "pot after theft");
         assertEq(staking.totalStaked() - staking.totalDebt(), 1_000_000e18, "claims");
         assertFalse(staking.isSolvent(), "real breach, the only state the haircut engages in");

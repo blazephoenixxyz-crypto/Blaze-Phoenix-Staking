@@ -35,9 +35,9 @@ contract ViewsAreTheActionsFuzzTest is Base {
     function testFuzz_MaxBorrowOfIsWhatBorrowAccepts_OneWeiMoreIsRefused(
         uint256 a, uint256 lockA, uint256 c, uint256 borrowBps, uint256 dt
     ) public {
-        a         = bound(a, 1_000e18, 20_000_000e18);
+        a         = bound(a, 1_000e18, 15_000_000e18);
         lockA     = bound(lockA, 90, 2555);
-        c         = bound(c, 1_000e18, 20_000_000e18);
+        c         = bound(c, 1_000e18, 15_000_000e18);
         borrowBps = bound(borrowBps, 0, 10_000);
         dt        = bound(dt, 0, 30 * 365 days);
         uint256 t0 = this.clockTs();
@@ -67,9 +67,9 @@ contract ViewsAreTheActionsFuzzTest is Base {
     function testFuzz_DaysToLiquidationIsWhenLiquidateStartsToAccept(
         uint256 a, uint256 lockA, uint256 c, uint256 borrowBps
     ) public {
-        a         = bound(a, 1_000e18, 20_000_000e18);
+        a         = bound(a, 1_000e18, 15_000_000e18);
         lockA     = bound(lockA, 90, 2555);
-        c         = bound(c, 1_000e18, 20_000_000e18);
+        c         = bound(c, 1_000e18, 15_000_000e18);
         borrowBps = bound(borrowBps, 2_000, 10_000);
         _book(a, lockA, c, borrowBps);
         uint256 dStar = staking.daysToLiquidation(carol);

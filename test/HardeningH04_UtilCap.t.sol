@@ -77,7 +77,7 @@ contract HardeningH04UtilCapTest is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20H04();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(alice); _fund(bob); _fund(carol); _fund(keeper);
     }
 

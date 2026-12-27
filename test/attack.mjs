@@ -5,7 +5,7 @@
 // rewards, evade liquidation, break conservation, or DoS another user — and asserts the
 // protocol holds. A green run means each listed exploit path was attempted and defeated.
 import { compileAll } from './compile.mjs';
-import { Chain, ok, eq, approx, test, summary, E18 } from './lib.mjs';
+import { Chain, ok, eq, approx, test, summary, E18, UNCAPPED, parkedOf } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY;
@@ -24,7 +24,7 @@ async function setup() {
   const guardian = await chain.fund('guardian', '0x' + '77'.repeat(32));
 
   const token = await chain.deploy(art.Token, admin);
-  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, alice, bob, carol, mallory]) {
     await token.send(admin, 'mint', [u.hex, E18(200_000_000)]);
     await token.send(u, 'approve', [staking.addr.toString(), MAX_UINT]);
@@ -141,7 +141,8 @@ await test('A6 latecomer cannot capture an empty-pool emission backlog', async (
   const { chain, staking, admin, mallory } = await setup();
   await staking.send(admin, 'fundEmission', [E18(10_000_000)]);
   chain.warp(2n * YEAR); chain.mine(2);                     // 2 years, nobody staked
-  await staking.send(mallory, 'deposit', [E18(30_000_000), 365]);  // max wallet, right after
+  const entry = await staking.send(mallory, 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);  // max wallet, right after
+  ok(entry.ok, `the latecomer is in (${entry.revert})`);
   chain.mine(2);
   const pending = await staking.call('pendingRewards', [mallory.hex]);
   eq(pending, 0, `no backlog captured at first stake (pending=${pending})`);
@@ -188,7 +189,8 @@ await test('A8 an existing lock can never be shortened', async () => {
 // ─────────────────────────────────────────────────────────────────────────────
 await test('A9 per-wallet stake cap cannot be exceeded across deposits', async () => {
   const { chain, staking, mallory } = await setup();
-  await staking.send(mallory, 'deposit', [E18(30_000_000), 365]);
+  const full = await staking.send(mallory, 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
+  ok(full.ok, `the cap itself is accepted (${full.revert})`);
   chain.mine(2);
   let r = await staking.send(mallory, 'deposit', [E18(1), 365]);
   ok(!r.ok && r.revert === 'Staking__CapExceeded', `+1 over cap -> CapExceeded (${r.revert})`);
@@ -271,26 +273,35 @@ await test('A14 emergencyWithdraw returns net equity once and cannot be repeated
   await staking.send(mallory, 'emergencyWithdraw', []);
   const got = (await bal(token, mallory.hex)) - before;
   eq(got, E18(700_000), 'received exactly staked - debt');
+  // Specification changed in c5 (stk-1221): without a position the call is a no-op that hands over
+  // what custody parked for the caller, nothing here. "Once" is read on the wallet, not on a revert.
+  const owed = await staking.call('owed');
   const r = await staking.send(mallory, 'emergencyWithdraw', []);   // second attempt
-  ok(!r.ok, `second emergencyWithdraw reverts (${r.revert})`);
+  ok(r.ok, `second emergencyWithdraw is a no-op (${r.revert})`);
+  eq((await bal(token, mallory.hex)) - before, got, 'the second attempt pays nothing');
+  eq(await staking.call('owed'), owed, 'and moves nothing in the book');
   await mustStaySolvent(staking, 'A14');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// A15. Failing-token griefing: token refuses a payout mid-flow — the failed transfer
-//      must revert atomically, never silently credit the user.
+// A15. Failing-token griefing: token refuses a payout mid-flow — the entitlement must reach
+//      the user whole, in the wallet or parked in its name (E2, stk-1221), never lost.
 // ─────────────────────────────────────────────────────────────────────────────
-await test('A15 a failed token transfer reverts atomically (no silent credit)', async () => {
+await test('A15 a failed token transfer loses nothing: delivered + parked == entitlement', async () => {
   const { chain, token, staking, admin, mallory } = await setup();
   await staking.send(admin, 'fundEmission', [E18(10_000_000)]);
   await staking.send(mallory, 'deposit', [E18(1_000_000), 365]);
   chain.warp(30n * DAY); chain.mine(2);
   await token.send(admin, 'setFailNextTransfer', [true]);           // next payout will fail
+  const due = await staking.call('pendingRewards', [mallory.hex]);
+  ok(due > 0n, 'there is something to refuse');
+  const before = await bal(token, mallory.hex);
   const r = await staking.send(mallory, 'claimRewards', []);
-  ok(!r.ok && r.revert === 'Staking__TransferFailed', `claim with failing token -> TransferFailed (${r.revert})`);
-  // state must be untouched: pending rewards still there, nothing lost
-  const pending = await staking.call('pendingRewards', [mallory.hex]);
-  ok(pending > 0n, 'rewards preserved after the failed claim reverted');
+  ok(r.ok, `a refused payout does not revert the claim (${r.revert})`);
+  // The flag of this mock lasts one transfer, so custody's second offer lands; the token that
+  // keeps refusing is dimensions.mjs D6/E3.
+  const got = (await bal(token, mallory.hex)) - before;
+  eq(got + (await parkedOf(chain, staking, mallory.hex)), due, 'delivered + parked == entitlement, to the wei');
   await mustStaySolvent(staking, 'A15');
 });
 

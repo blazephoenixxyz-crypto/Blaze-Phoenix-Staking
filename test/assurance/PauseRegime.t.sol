@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice Axis Y (pause regime). Every mutating external entry point, called under PAUSED (not
 ///         emergency) and under EMERGENCY (which always implies paused: declareEmergency/tripBreaker
@@ -17,7 +18,7 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 ///   sweepUndistributedEmission (489)  ... onlyRole(ADMIN) whenNotEmergency          ok (body)          EmergencyActive
 ///   pause (501)                       onlyRole(GUARDIAN)                            EnforcedPause      EnforcedPause
 ///   unpause (502)                     onlyRole(ADMIN) whenNotEmergency              ok                 EmergencyActive
-///   tripBreaker (517)                 none (body: EmergencyActive, NoBreach)        ok/NoBreach (body) EmergencyActive (body)
+///   tripBreaker (517)                 nonReentrant (body: EmergencyActive, NoBreach) ok/NoBreach (body) EmergencyActive (body)
 ///   declareEmergency (528)            onlyRole(GUARDIAN) (body: EmergencyActive)    ok                 EmergencyActive (body)
 ///   cancelEmergency (538)             onlyRole(ADMIN) (body: EmergencyNotActive)    EmergencyNotActive ok
 ///   emergencyWithdraw (555)           nonReentrant (body: EmergencyNotActive)       EmergencyNotActive ok
@@ -130,7 +131,7 @@ contract PauseRegimeTest is Base {
         vm.prank(carol);
         vm.expectRevert(BlazePhoenixStaking.Staking__NoBreach.selector);
         staking.tripBreaker();
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - 1_000e18);
+        Pot.lose(staking, 1_000e18);
         vm.prank(carol);
         staking.tripBreaker();                     // a breach can still be declared while paused
         assertTrue(staking.emergencyMode() && staking.paused());

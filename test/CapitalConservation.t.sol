@@ -33,7 +33,7 @@ pragma solidity 0.8.28;
 //   collateral the rate must be very high, which requires utilisation to be very high, which
 //   requires the aggregate to be almost entirely borrowed — at which point the global slice is
 //   pressing against its own `totalStaked` cap too. A large healthy staker suppresses the rate
-//   for everyone (here: 500e18 of debt against 25M of stake leaves utilisation ~0%, the rate at
+//   for everyone (here: 500e18 of debt against 15M of stake leaves utilisation ~0%, the rate at
 //   its 100bps floor, so a decade of interest is 50e18 against 1000e18 of collateral).
 //
 //   The two caps therefore cannot drift far apart, because the SAME denominator governs both.
@@ -75,7 +75,7 @@ contract CapitalConservationTest is Test {
         vm.warp(1_900_000_000);
         tok = new MockBZPX();
         vm.prank(admin);
-        st = new BlazePhoenixStaking(address(tok), treasury);
+        st = new BlazePhoenixStaking(address(tok), treasury, type(uint256).max);
         for (uint256 i; i < 3; ++i) {
             address who = i == 0 ? admin : (i == 1 ? borrower : whale);
             tok.mint(who, 100_000_000e18);
@@ -94,7 +94,7 @@ contract CapitalConservationTest is Test {
         // A large healthy staker keeps the AGGREGATE well funded, so the global slice is never
         // capped by totalStaked. This is what separates the two caps.
         vm.prank(whale);
-        st.deposit(25_000_000e18, 365);
+        st.deposit(15_000_000e18, 365);
 
         vm.prank(borrower);
         st.deposit(1_000e18, 90);
@@ -152,7 +152,7 @@ contract CapitalConservationTest is Test {
         uint256 t = block.timestamp;
 
         vm.prank(whale);
-        st.deposit(25_000_000e18, 90);
+        st.deposit(15_000_000e18, 90);
         vm.prank(borrower);
         st.deposit(1_000e18, 90);
         t += 100; vm.warp(t);

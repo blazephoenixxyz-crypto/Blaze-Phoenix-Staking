@@ -106,17 +106,25 @@ jobs:
             exit 1
           fi
 
-      - name: Deeper invariant/fuzz pass (REPORT-ONLY — never gates)
+      - name: Deeper invariant pass — reports what it finds, GATES on having run
         # `|| true` is deliberate: a deep campaign is a search, not a bound, and
-        # its variance would make the gating job flaky. Labelled so nobody reads
-        # a green tick here as a proof — the gate is the hermetic run above. The
-        # conservation invariant is known to be fuzz-flaky (vault note 116), and
-        # this is where that signal belongs: visible, not blocking. If one of
-        # these ever discharges deterministically, promote it into the gate and
-        # drop the `|| true`.
+        # its variance would make the gating job flaky. What it finds comes back as
+        # a warning: visible, not blocking. Whether it ran is no matter of chance,
+        # and campaign_runs.py fails when a campaign did not do the runs asked for
+        # here: this step once passed two options that forge does not have, so it
+        # ran nothing and was green. The gate above runs the same campaigns at 256
+        # runs of 500 calls. If one of these ever discharges deterministically,
+        # promote it into the gate and drop the `|| true`.
+        env:
+          FOUNDRY_INVARIANT_RUNS: "512"
+          FOUNDRY_INVARIANT_DEPTH: "500"
+          FOUNDRY_FUZZ_RUNS: "512"
         run: |
-          forge test --match-path "test/*Invariant*" --fuzz-runs 512 --invariant-runs 128 --invariant-depth 128 -vv || true
-          forge test --match-path "test/*Conservation*" --fuzz-runs 512 -vv || true
+          set -o pipefail
+          forge test --match-path "test/*Invariant*" --json > deep.json || true
+          rc=0; python3 .github/scripts/campaign_runs.py deep.json | tee deep.log || rc=1
+          { echo "### Deeper invariant pass"; echo '```'; cat deep.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
   montecarlo:
     name: Monte Carlo — deep blind walk (16 pre-registered batches)
@@ -204,7 +212,7 @@ jobs:
     #    target exactly once, so a source edit cannot silently shrink the mutation guard;
     #  - profile_parity.py: every foundry profile generates the same code as `default`, so the
     #    in-suite EIP-170 gate and the mutants measure the bytecode that ships.
-    # The mutants themselves run locally (`python3 .github/scripts/mutants.py`) on a green suite.
+    # The mutants themselves run in the `mutants` job below.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -213,6 +221,57 @@ jobs:
         run: python3 .github/scripts/check_targets.py
       - name: Every profile generates the same code
         run: python3 .github/scripts/profile_parity.py
+
+  mutants:
+    name: Mutants — shard ${{ matrix.shard }} of 8
+    # Every curated mutant against the one test paired with it. A mutant is dead only when an
+    # assertion of that test fails. One that does not compile, that breaks the set-up, whose test
+    # does not exist or that leaves the bytecode as it was fails the job, as a survivor does. One
+    # that ends in an error of the contract, or in an assertion about the test's own set-up, is
+    # listed by its number and not counted as dead. Three controls open every shard and check the
+    # runner on the forge of that run: a tree that does not compile, a set-up that fails and a
+    # contract that refuses first each have to be called by that name.
+    #
+    # Each mutant costs one compile of the contract, so the list is split. The shards partition it
+    # (index modulo 8) and each one runs its own paired tests first, with no mutation. The time limit
+    # leaves room for about 70 s per mutant.
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # OpenZeppelin is an npm dependency, not a submodule — the remapping in
+      # foundry.toml points into node_modules, so the install has to come first.
+      - run: npm ci
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Every guard of this shard has a test that fails without it
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}
+          MUTANTS_SHARDS: 8
+        run: |
+          set -o pipefail
+          if python3 -u .github/scripts/mutants.py 2>&1 | tee mutants.log; then
+            echo "### Mutants: $(tail -1 mutants.log)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            digest=$(sed -n '/^UNWATCHED GUARDS:/,$p' mutants.log | head -25)
+            [ -n "$digest" ] || digest=$(tail -25 mutants.log)
+            echo "::error title=mutants, shard $MUTANTS_SHARD::$(echo "$digest" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            { echo "### Mutants, shard $MUTANTS_SHARD: FAILED"; echo '```'; echo "$digest"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   shared-quantities:
     name: Shared-quantity register (no compile)

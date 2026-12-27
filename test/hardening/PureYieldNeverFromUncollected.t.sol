@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice PURE-UNCOLL. Oracle: pure stakers are never paid more than the pool share
 ///         (1 - reserve factor) of the interest that was actually collected from borrowers,
@@ -65,7 +66,7 @@ contract PureYieldNeverFromUncollectedTest is Base {
         staking.liquidate(carol);
         // Give the pot enough cash to pay the pure stakers at par, but not enough to cover the
         // booked loss: what is measured is the rule, not an empty balance.
-        deal(address(token), address(staking), token.balanceOf(address(staking)) + 1_500_000e18);
+        token.mint(Pot.cell(staking), 1_500_000e18);
         assertFalse(staking.isSolvent(), "setup: the loss must still be uncovered");
         assertGt(_lockDays(alice), 0, "setup: alice's elapsed lock is still on record");
         assertGt(_lockDays(bob), 0, "setup: bob's elapsed lock is still on record");
@@ -154,7 +155,7 @@ contract PureYieldNeverFromUncollectedTest is Base {
         vm.warp(block.timestamp + 200 * 365 days);
         assertTrue(staking.isSolvent(), "setup: the book reads solvent before carol is touched");
         (uint256 a0, uint256 c0, uint256 paid0) =
-            (token.balanceOf(alice), token.balanceOf(address(staking)), staking.totalRewardsPaid());
+            (token.balanceOf(alice), Pot.held(staking), staking.totalRewardsPaid());
         // W2-R1: the claim's own sweep books carol's loss; the pure yield is then credited to
         // `_rewardDeferred`, not
         // paid at par and not reverted.
@@ -162,7 +163,7 @@ contract PureYieldNeverFromUncollectedTest is Base {
         staking.claimPureYield();
         assertFalse(staking.isSolvent(), "setup: the sweep booked the loss");
         assertEq(token.balanceOf(alice), a0, "pure yield paid at par into the breach");
-        assertEq(token.balanceOf(address(staking)), c0, "the pot moved");
+        assertEq(Pot.held(staking), c0, "the pot moved");
         assertEq(staking.totalRewardsPaid(), paid0, "nothing counted as paid");
         assertGt(staking.pendingRewards(alice), 0, "the pure yield stays credited");
     }

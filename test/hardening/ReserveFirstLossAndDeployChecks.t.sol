@@ -131,18 +131,18 @@ contract ReserveFirstLossTest is Base {
 contract ConstructorTokenCheckTest is Base {
     function test_rejectsTokenWithoutCode() public {
         vm.expectRevert(BlazePhoenixStaking.Staking__TokenHasNoCode.selector);
-        new BlazePhoenixStaking(address(0xB0B0), treasury);
+        new BlazePhoenixStaking(address(0xB0B0), treasury, type(uint256).max);
     }
 
     function test_zeroAddressStillRejectedFirst() public {
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(0), treasury);
+        new BlazePhoenixStaking(address(0), treasury, type(uint256).max);
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(token), address(0));
+        new BlazePhoenixStaking(address(token), address(0), type(uint256).max);
     }
 
     function test_acceptsTokenWithCode() public {
-        BlazePhoenixStaking s = new BlazePhoenixStaking(address(token), treasury);
+        BlazePhoenixStaking s = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         assertEq(s.bzpx(), address(token));
     }
 }

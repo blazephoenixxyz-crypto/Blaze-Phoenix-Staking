@@ -28,6 +28,7 @@ pragma solidity 0.8.28;
 
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmissionCurveTest is Base {
     uint256 internal constant HP     = 2 * 365 days;   // one bonus period
@@ -154,7 +155,7 @@ contract AtqEmissionCurveTest is Base {
         uint256 head, uint256 stake, uint256[12] memory gaps
     ) public {
         head  = bound(head, 0, 3 * 365 days);            // the head reaches past the first turn
-        stake = bound(stake, 10_000e18, 30_000_000e18);
+        stake = bound(stake, 10_000e18, 15_000_000e18);
         // the longest lock that still fits: 2555 days to the end of year 1, then the whole days left
         uint256 lockDays = (LEN - head) / 1 days;
         if (lockDays > 2555) lockDays = 2555;
@@ -194,12 +195,12 @@ contract AtqEmissionCurveTest is Base {
         assertGe(swept + headSlack, headNominal, "the emission nobody earned did not reach the treasury");
         assertLe(paid + swept, ALL, "more than 135M left the contract");
         // what stays behind is floor dust only: one floor per update step, one per settle
-        assertLe(token.balanceOf(address(staking)), steps * (weight / 1e18 + 2), "value stranded in the contract");
+        assertLe(Pot.held(staking), steps * (weight / 1e18 + 2), "value stranded in the contract");
     }
 
     // ── 4. splitting a window never pays more ──────────────────────────────────────────────────
     function testFuzz_AtqSplittingAWindowNeverPaysMore(uint256 stake, uint256 span, uint8 cuts) public {
-        stake = bound(stake, 10_000e18, 30_000_000e18);
+        stake = bound(stake, 10_000e18, 15_000_000e18);
         span  = bound(span, 1 days, 4 * 365 days);
         uint256 n = bound(cuts, 2, 24);
         vm.prank(admin);

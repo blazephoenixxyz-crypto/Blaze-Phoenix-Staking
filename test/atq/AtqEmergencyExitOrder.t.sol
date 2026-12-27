@@ -26,6 +26,7 @@ pragma solidity 0.8.28;
 
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmergencyExitOrderTest is Base {
     uint256 internal constant N = 5;
@@ -48,7 +49,7 @@ contract AtqEmergencyExitOrderTest is Base {
         d = uint256(vm.load(address(staking), bytes32(base + 1)));
     }
     function _equity(address a) internal view returns (uint256) { (uint256 s, uint256 d) = _raw(a); return s > d ? s - d : 0; }
-    function _lose(uint256 amt) internal { vm.prank(address(staking)); token.transfer(address(0xDEAD), amt); }
+    function _lose(uint256 amt) internal { Pot.lose(staking, amt); }
     function _breached() internal view returns (bool) { return staking.backing() + DUST < staking.owed(); }
     function _exit(address who) internal returns (uint256 got) {
         uint256 b = token.balanceOf(who);
@@ -66,7 +67,7 @@ contract AtqEmergencyExitOrderTest is Base {
         uint256[N] memory stakeSeed, uint256[N] memory debtSeed, uint256 lossSeed, uint256 timeSeed, uint256 permSeed
     ) public {
         for (uint256 i = 0; i < N; i++) {
-            vm.prank(ppl[i]); staking.deposit(bound(stakeSeed[i], 1e18, 30_000_000e18), 90);
+            vm.prank(ppl[i]); staking.deposit(bound(stakeSeed[i], 1e18, 15_000_000e18), 90);
         }
         vm.roll(vm.getBlockNumber() + 11);
         for (uint256 i = 0; i < N; i++) {
@@ -78,7 +79,7 @@ contract AtqEmergencyExitOrderTest is Base {
         vm.warp(vm.getBlockTimestamp() + bound(timeSeed, 1, 80 days));
         vm.roll(vm.getBlockNumber() + 11);
 
-        _lose(bound(lossSeed, 1, token.balanceOf(address(staking)) - 1));
+        _lose(bound(lossSeed, 1, Pot.held(staking) - 1));
         if (_breached()) { vm.prank(bob); staking.tripBreaker(); }
         else             { vm.prank(keeper); staking.declareEmergency(); }
         for (uint256 i = 0; i < N; i++) staking.syncEquity(ppl[i]);
@@ -86,7 +87,7 @@ contract AtqEmergencyExitOrderTest is Base {
         // independent reading of the book the exits draw on
         uint256[N] memory e; uint256 E;
         for (uint256 i = 0; i < N; i++) { e[i] = _equity(ppl[i]); E += e[i]; }
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         assertEq(staking.totalPositiveEquity(), E, "after syncing every position the accumulator is the sum");
 
         uint256[N] memory idn; uint256[N] memory perm;
@@ -145,7 +146,8 @@ contract AtqEmergencyExitOrderTest is Base {
         vm.prank(admin);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
         staking.cancelEmergency();
-        vm.prank(alice); token.transfer(address(staking), 5_000_000e18);   // made whole again
+        address cell = Pot.cell(staking);
+        vm.prank(alice); token.transfer(cell, 5_000_000e18);   // made whole again
         vm.prank(admin); staking.cancelEmergency();
         assertFalse(staking.emergencyMode(), "a whole book resumes");
     }

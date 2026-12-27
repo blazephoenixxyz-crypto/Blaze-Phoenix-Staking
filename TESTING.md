@@ -5,7 +5,8 @@ as evidence here. The method behind it is in [`docs/AUDIT_METHOD.md`](docs/AUDIT
 coverage of the suite, area by axis, is in [`docs/assurance/MATRIX.md`](docs/assurance/MATRIX.md).
 
 The suite has two harnesses: Foundry (`test/**/*.t.sol`) and nine real-EVM `.mjs` suites that run
-**offline**. There are no fork tests. Halmos specs under `test/formal/` run report-only —
+**offline**. The Foundry suites in `test/fork/` read the live token on Base at a fixed block; without
+`DRPC_KEY` in the environment, as in CI, they are skipped. Halmos specs under `test/formal/` run report-only —
 `forge test` does not execute `check_` functions. Counts move with every change; measure them with
 `forge test --list` and `grep -c 'dict(nome' .github/scripts/mutants.py` rather than trusting a
 number written here.
@@ -23,7 +24,7 @@ forge test --match-contract DeployedSizeGateTest
 
 # The guards that judge the suite
 python3 .github/scripts/check_targets.py        # every curated mutant still finds its line (~1 s)
-python3 .github/scripts/mutants.py              # the mutation guard; run on a GREEN suite, alone
+MUTANTS_ONLY=3,7 python3 .github/scripts/mutants.py   # the mutation guard on some mutants; run it alone
 bash    .github/scripts/shared-quantities.sh    # the register must agree with the code
 
 # The real-EVM harness — run it the same way CI does
@@ -31,7 +32,8 @@ for s in smoke run attack boost vectors dimensions final reporting selfaudit; do
 ```
 
 `mutants.py` rewrites `src/` in place (and restores it) one mutant at a time: run it alone, never
-in a command that can be cut short, and check `git status` afterwards.
+in a command that can be cut short, and check `git status` afterwards. Its baseline is the paired
+tests of the mutants chosen. The whole list runs in CI, in eight shards (job `mutants`).
 
 The suite and the deployed-size gate run on the **same** profile (`default`, `via_ir`, optimizer
 200). `[profile.ci]` exists in `foundry.toml`; `profile_parity.py` (CI job `mutant-guards`) checks
@@ -83,10 +85,11 @@ this fail?* Three things every test carries:
 ## What the suite is measured by
 
 - **The mutation guard** — curated mutants in `.github/scripts/mutants.py`, each pairing one exact
-  line of source with the one test that must go red once that line is altered. Four ways a
+  line of source with the one test that must go red once that line is altered. Six ways a
   verdict is void and reported as a failure: the paired test is already red at baseline; the
   target line is gone; the paired test does not exist or the mutated tree does not compile
-  (checked before INERT, because a failed build leaves the last artefact in place); the deployed
+  (checked before INERT, because a failed build leaves the last artefact in place); the set-up
+  failed, so the test never ran; the failure names nothing (a revert without data); the deployed
   bytecode is byte-identical to pristine (INERT).
 - **The shared-quantity register** — each row states the question a multi-producer quantity
   answers and the named test that binds it (`SHARED_QUANTITIES.md`). The check fails a `PINNED` row

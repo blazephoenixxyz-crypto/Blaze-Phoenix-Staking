@@ -19,6 +19,7 @@ pragma solidity ^0.8.20;
 import {console2} from "forge-std/console2.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 contract ViewsQuoteEqualsExecutionTest is Base {
     uint256 constant WAD = 1e18;
@@ -204,7 +205,7 @@ contract ViewsQuoteEqualsExecutionTest is Base {
         // Staking__TransferFailed before the comparison could be made. A plain token
         // donation supplies the cash; it touches no accounting variable (the
         // conservation check is delta-based) and pays nothing to carol by itself.
-        token.mint(address(staking), 1_000e18);
+        token.mint(Pot.cell(staking), 1_000e18);
 
         uint256 balBefore = token.balanceOf(carol);
         vm.prank(carol); staking.claimPureYield();

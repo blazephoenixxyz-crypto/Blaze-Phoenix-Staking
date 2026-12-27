@@ -27,6 +27,7 @@ pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../src/BlazePhoenixStaking.sol";
+import {Pot} from "./Pot.sol";
 
 contract MockERC20EMG {
     string public name = "BlazePhoenix"; string public symbol = "BZPX"; uint8 public decimals = 18;
@@ -67,7 +68,7 @@ contract EMGHaircutUnderwaterTest is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20EMG();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(alice); _fund(bob); _fund(carol); _fund(dave); _fund(keeper);
     }
 
@@ -150,13 +151,13 @@ contract EMGHaircutUnderwaterTest is Test {
 
         // burn the pot down to half of E. pot holds alice+bob+carol stake minus carol's borrowed-out.
         uint256 pot0 = staking.backing();
-        token.burn(address(staking), pot0 - 500_000e18);
+        Pot.lose(staking, pot0 - 500_000e18);
         assertEq(staking.backing(), 500_000e18, "pot = E/2");
 
         _declareEmergency();
 
-        // carol stays PRESENT and underwater throughout — an underwater position (stake 0) cannot
-        // itself call emergencyWithdraw (it reverts Staking__NoStake), so the bug is about its
+        // carol stays PRESENT and underwater throughout — she does not exit here (an eroded
+        // borrower may: see ErodedBorrowerEmergencyExit; it pays 0), so the bug is about its
         // presence distorting the denominator, not its exit. On main `claims` nets carol's −30k in,
         // over-scales the two pure exiters, and bob's transfer reverts (pot drained). Post-fix E
         // excludes carol, so both are paid exactly half and the pot empties to zero.
@@ -195,8 +196,8 @@ contract EMGHaircutUnderwaterTest is Test {
         uint256 potTarget = claims + (E - claims) / 2;
         assertGt(potTarget, claims, "pot above the understated claims (main would not haircut)");
         assertLt(potTarget, E, "pot below the true E (a genuine shortfall exists)");
-        if (potTarget > pot0) token.mint(address(staking), potTarget - pot0);
-        else                  token.burn(address(staking), pot0 - potTarget);
+        if (potTarget > pot0) token.mint(Pot.cell(staking), potTarget - pot0);
+        else                  Pot.lose(staking, pot0 - potTarget);
         assertEq(staking.backing(), potTarget, "pot parked inside the disarm band");
 
         _declareEmergency();
@@ -225,7 +226,7 @@ contract EMGHaircutUnderwaterTest is Test {
         vm.prank(bob);   staking.deposit(400_000e18, 90);
         _makeUnderwater(carol, 90_000e18, 30_000e18);
         uint256 pot0 = staking.backing();
-        token.burn(address(staking), pot0 - 500_000e18);
+        Pot.lose(staking, pot0 - 500_000e18);
         _declareEmergency();
 
         // Opposite order to EMG-01 (bob before alice), carol underwater and present throughout.

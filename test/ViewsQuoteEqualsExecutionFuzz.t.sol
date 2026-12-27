@@ -47,9 +47,9 @@ contract ViewsQuoteEqualsExecutionFuzzTest is Base {
     }
 
     function _bound(Book memory k) internal pure returns (Book memory) {
-        k.a         = bound(k.a, 1_000e18, 20_000_000e18);
+        k.a         = bound(k.a, 1_000e18, 15_000_000e18);
         k.lockA     = bound(k.lockA, 90, 2555);
-        k.c         = bound(k.c, 1_000e18, 20_000_000e18);
+        k.c         = bound(k.c, 1_000e18, 15_000_000e18);
         k.borrowBps = bound(k.borrowBps, 0, 10_000);
         k.dt        = bound(k.dt, 1 hours, 3 * 365 days);
         return k;

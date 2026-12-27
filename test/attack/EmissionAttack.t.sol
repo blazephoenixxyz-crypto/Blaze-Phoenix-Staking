@@ -126,7 +126,7 @@ contract EmissionAttackTest is Base {
     /// 100 years past it. The reserve clamp is the only thing between the curve and an underflow.
     function test_ATK_EMIS_underfundedCurvePaysAtMostWhatWasFunded() public {
         _fund(CAP / 2);
-        vm.prank(alice); staking.deposit(30_000_000e18, 90);
+        vm.prank(alice); staking.deposit(15_000_000e18, 90);
         uint256 e = staking.emissionEnd();
         // 67.5M funded: the curve passes it in the second period (81M at its close), so the clamp bites there.
         uint256[8] memory ts = [t0 + 1, t0 + P - 1, t0 + P, t0 + 2 * P, t0 + 3 * P, e - 1, e, e + 100 * 365 days];

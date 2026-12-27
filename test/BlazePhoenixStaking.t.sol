@@ -56,7 +56,7 @@ contract Base is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(alice); _fund(bob); _fund(carol); _fund(keeper);
     }
 }
@@ -630,7 +630,7 @@ contract StressTest is Base {
 
         // Deploy a staking instance that uses the malicious token.
         vm.prank(admin);
-        BlazePhoenixStaking mstaking = new BlazePhoenixStaking(address(mtoken), treasury2);
+        BlazePhoenixStaking mstaking = new BlazePhoenixStaking(address(mtoken), treasury2, type(uint256).max);
         mtoken.setStaking(address(mstaking));
 
         mtoken.mint(alice, 500_000_000e18);
@@ -661,7 +661,7 @@ contract StressTest is Base {
     function test_stress_blacklist_maintenanceResilient() public {
         BlacklistToken btoken = new BlacklistToken();
         vm.prank(admin);
-        BlazePhoenixStaking bs = new BlazePhoenixStaking(address(btoken), address(0xCAFE));
+        BlazePhoenixStaking bs = new BlazePhoenixStaking(address(btoken), address(0xCAFE), type(uint256).max);
 
         btoken.mint(admin, 200_000_000e18);
         vm.prank(admin); btoken.approve(address(bs), type(uint256).max);

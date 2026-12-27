@@ -14,11 +14,64 @@ between them.
 | **v4 (final)** | **`4.0.0`** | **`3.0.0-staking`** | v3.1 **+** final tokenomics: 90M 8-year emission (linear base plus a biennial-halving bonus), closed-form O(1) |
 | **v4 hardened** | **`4.0.0`** | **`3.0.0-staking`** | v4 **+** terminal-distress round: floor-free `conserves`, index-coupled clamp, 75% aggregate util cap, pro-rata emergency haircut, honest telemetry |
 | **v4 135M** | **`4.0.0`** | **`3.0.0-staking`** | v4 hardened **+** the emission moves to 135M over the same 8 years and the same curve; one contract, on Base only |
+| **v4 custody** | **`4.0.0`** | **`3.0.0-staking`** | v4 135M **+** BZPX held in cells under the token's per-wallet limit, 15M BZPX per staker, payments a full wallet cannot take are kept for it; the launch is two runs of one script |
 
 v3 = **v2 base**, with the two requested additions and the useful UX views that v2 had dropped
 from v1 re-added.
 
 ---
+
+## The deploy script funds in tranches and names every role (December 2026)
+
+Before any deployment. This part changes no contract; the custody below does. BZPX lets an ordinary wallet hold 2.5 % of
+the supply (25M), so the old `script/Deploy.s.sol`, which asked one wallet for the whole 135M, could
+not run with the live token; its test was green because the mock token had no limit. The script is
+now three steps: `Deploy` (the contract, the guardian and a second admin wallet; it moves no BZPX
+and approves none), `FundTranche` (one tranche, the first one too, checked against the wallet's
+balance, the token's limit and the days of emission it leaves in the reserve) and `ReadBack` (signs
+nothing: reads the contract from the network and compares it with the parameters).
+`GUARDIAN_ADDRESS`, `ADMIN_ADDRESS` and `FUNDED_TOTAL_BZPX` are new, and a missing parameter stops
+each step by its name.
+
+Two lines of the script are filled in by a commit each: `launcher()`, the wallet that launches,
+before the first run, and `launched()`, the contract `Deploy` created, before the first tranche. No
+step goes on while `launcher()` is empty, and `FundTranche` pays only the contract `launched()`
+names, once no role is missing in it.
+
+More things stop a step before it signs: an address that is not written with the capitals of its
+checksum, one that is the token's own, code in the wallet that launches when it is the one that
+signs, and another contract of that wallet that already holds a tranche. `FundTranche` shows what
+the signing wallet holds and how much more the token lets it receive: one wei sent there by a
+stranger is enough for the token to refuse a transfer of the whole limit.
+
+New: `test/DeploySteps.t.sol` (39 tests on a mock that enforces the limit; 37 of them are written to
+run on the live token too, `test/fork/DeploySteps.fork.t.sol`), `test/DeployParameters.t.sol` (the
+environment) and, with the older ones on the emission pin, 107 mutants of the script in
+`.github/scripts/mutants.py`. `test/assurance/RenounceOrder.t.sol` gives up every role in the two
+orders, and `test/deep/LongTailExits.t.sol` holds the figures `docs/KNOWN_ISSUES.md` gives for a
+loan nobody touches for decades.
+
+## Custody in cells, for a token that limits what a wallet holds (December 2026)
+
+Before any deployment and with `VERSION` unchanged. BZPX lets an ordinary address hold 2.5 % of the
+supply (25M), and the staking has to hold more than that. Its BZPX now lives in cells, each holding at
+most `cellCap`:
+
+- `src/BlazePhoenixCustody.sol`, a linked library, fills the top cell, opens the next one when it is
+  full, and pays from the top down. `src/BlazePhoenixCell.sol` is one such address: it approves the
+  staking when it is created, and no function of it moves a token.
+- The constructor takes a third argument, `cellCap_`, the token's per-wallet cap at deployment
+  (`type(uint256).max` for a token without one). `backing()` is the sum of the live cells, less what is
+  set aside for a receiver or belongs to nobody.
+- A payment that the receiver's wallet cannot hold no longer refuses the exit. What fits is delivered
+  and the rest is kept in the receiver's name, to be collected with `claimRewards`.
+- `MAX_STAKE_PER_WALLET` moves from 30,000,000 to 15,000,000 BZPX, below the token's limit, so that a
+  staker can always hold a whole position.
+- `tripBreaker` and `syncEquity` are `nonReentrant`: the book is never judged in the middle of a transfer.
+
+The emission, the interest and the liquidation rules do not change. `docs/KNOWN_ISSUES.md` says what a
+plain transfer to the staking address or to a cell does. New: `test/livetoken/`, `test/deep/` and
+`test/fork/`, which run the contract on a mock with the token's limit and, with an RPC, on the live BZPX.
 
 ## The emission moves to 135M over the same 8 years (December 2026)
 
@@ -478,7 +531,7 @@ v1/v2 used discrete year-tiers (`lockTier` 1..6, `boostByTier`). v3 replaces the
 
 `tripBreaker()` (from v2) is **kept** and is **permissionless**, but fires **only when the chain
 proves insolvency** — it requires `_hardBreach()` (`balance + dust < owed`), an objective,
-un-spoofable condition that is impossible on healthy state (donations only raise balance; nothing
+un-spoofable condition that is impossible on healthy state (a donation never lowers the balance; nothing
 lowers it except flows that lower `owed` equally). It is **reversible**: the admin's
 `cancelEmergency()` requires `_hardBreach()` to have cleared, so a transient trip is an
 admin-undoable pause, never a permanent freeze. Conservation itself remains enforced *intrinsically*

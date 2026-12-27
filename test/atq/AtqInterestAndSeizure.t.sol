@@ -57,7 +57,7 @@ contract AtqInterestAndSeizureTest is Base {
     function testFuzz_AtqInterestOneStep_SimpleOnThePrincipal_SplitBetweenPoolAndReserveToTheWei(
         uint256 stake, uint256 elapsed
     ) public {
-        stake   = bound(stake, 10_000e18, 30_000_000e18);
+        stake   = bound(stake, 10_000e18, 15_000_000e18);
         elapsed = bound(elapsed, 1, 300 days);          // inside every lock: a settle after an unlock returns the stale excess to the reserve
         (uint256 debt, uint256 s0, uint256 rate) = _open(stake);
         uint256 r0 = staking.protocolReserve();
@@ -88,7 +88,7 @@ contract AtqInterestAndSeizureTest is Base {
     function testFuzz_AtqInterestManySteps_TheStakeNeverKeepsWhatThePoolBooked(
         uint256 stake, uint256[6] memory gaps
     ) public {
-        stake = bound(stake, 10_000e18, 30_000_000e18);
+        stake = bound(stake, 10_000e18, 15_000_000e18);
         (uint256 debt, uint256 s0,) = _open(stake);
         uint256 r0 = staking.protocolReserve();
         uint256 p0 = staking.totalRewardDistributed();

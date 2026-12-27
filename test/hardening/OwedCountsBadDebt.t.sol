@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice OWED-FCFS. Uncovered bad debt is a claim the contract cannot pay, so `_owed()` counts it
 ///         instead of netting it out. Oracle: while `isSolvent()` reads true, every staker can exit
@@ -139,7 +140,7 @@ contract OwedCountsBadDebtTest is Base {
         staking.deposit(STAKE, 90);
         vm.roll(block.number + 11);
         vm.warp(block.timestamp + 1 days);
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - 1_000e18);
+        Pot.lose(staking, 1_000e18);
         assertFalse(staking.isSolvent(), "setup: the book must read insolvent");
     }
 
