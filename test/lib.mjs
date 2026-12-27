@@ -118,7 +118,7 @@ export async function heldByCustody(chain, art, token, staking) {
 const unread = new Set();
 function refused(fn, error, revert) {
   const at = (new Error().stack.split('\n').find((l) => l.includes('.mjs') && !l.includes('/lib.mjs')) ?? '').trim();
-  const entry = `${fn} -> ${revert ?? error} ${at}`;
+  const entry = { text: `${fn} -> ${revert ?? error} ${at}` };   // an object: two refusals that read alike are two
   unread.add(entry);
   const seen = (v) => () => { unread.delete(entry); return v; };
   return Object.defineProperties({}, {
@@ -130,7 +130,7 @@ function refused(fn, error, revert) {
 process.on('exit', () => {
   if (unread.size === 0) return;
   console.log(`\n  ${unread.size} refused transaction(s) nobody checked:`);
-  for (const e of unread) console.log('   - ' + e);
+  for (const e of unread) console.log('   - ' + e.text);
   process.exitCode = 1;
 });
 

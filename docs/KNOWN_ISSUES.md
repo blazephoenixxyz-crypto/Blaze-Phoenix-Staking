@@ -293,9 +293,10 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   this repository pins it yet.
 - **If BZPX transfers stop, debt cannot be repaid and its interest runs until an emergency is
   declared.** `deposit`, `repay` and `fundEmission` refuse with `Staking__TransferFailed`.
-  `claimRewards` and `withdraw` go through: what they owe is set aside for the wallet to the wei, and
-  a second call pays it once transfers work again. The guardian's `declareEmergency` stops the
-  interest. Tested on the live token in `test/fork/BzpxFrozenAndTranches.fork.t.sol`.
+  `claimRewards` and `withdraw` go through: what they owe is set aside for the wallet to the wei.
+  Once transfers work again `claimRewards` pays it, also to a wallet with nothing staked any more;
+  while an emergency is active it is `emergencyWithdraw` that pays it. The guardian's
+  `declareEmergency` stops the interest. Tested on the live token in `test/fork/BzpxFrozenAndTranches.fork.t.sol`.
 
 ## Out of scope
 

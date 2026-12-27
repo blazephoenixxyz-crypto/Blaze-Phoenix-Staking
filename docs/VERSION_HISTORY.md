@@ -64,9 +64,11 @@ most `cellCap`:
   (`type(uint256).max` for a token without one). `backing()` is the sum of the live cells, less what is
   set aside for a receiver or belongs to nobody.
 - A payment that the receiver's wallet cannot hold no longer refuses the exit. What fits is delivered
-  and the rest is kept in the receiver's name, to be collected with `claimRewards`.
+  and the rest is kept in the receiver's name, to be collected with `claimRewards`, or with
+  `emergencyWithdraw` while an emergency is active. The events of an exit give the whole amount;
+  `Parked` gives what is still kept for the receiver.
 - `MAX_STAKE_PER_WALLET` moves from 30,000,000 to 15,000,000 BZPX, below the token's limit, so that a
-  staker can always hold a whole position.
+  whole position fits in a wallet with that much room. In one with less, the rest is kept as above.
 - `tripBreaker` and `syncEquity` are `nonReentrant`: the book is never judged in the middle of a transfer.
 
 The emission, the interest and the liquidation rules do not change. `docs/KNOWN_ISSUES.md` says what a

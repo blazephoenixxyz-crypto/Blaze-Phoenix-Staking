@@ -331,7 +331,8 @@ contract ParkingTest is Test {
     // (On 1: the payer of a repay is funded first. A run of c5 failed here with TransferFailed from
     // the PULL of a payer holding less than it repaid, which is the token refusing the payer.)
     // (4) a capped wallet above W; (5) not solvent; (6) parked left after each receiver empties its
-    // wallet and claims at most twice.
+    // wallet and claims: once for what is due, then once per W still parked. (On 6: it said twice
+    // until a review counted the steps. Fourteen of them can park more than 2 W for one receiver.)
     function testFuzz_ParkedPlusDeliveredEqualsPaidForEveryReceiverAndEverySequence(uint256[14] memory seeds) public {
         address[3] memory who = [alice, bob, carol];
         for (uint256 k; k < seeds.length; ++k) {
@@ -364,13 +365,18 @@ contract ParkingTest is Test {
         }
         _skip(1);
         for (uint256 i; i < 3; ++i) {
-            for (uint256 n; n < 2 && _parked(who[i]) != 0; ++n) {
-                uint256 parked = _parked(who[i]);
+            uint256 parked = _parked(who[i]);
+            if (parked == 0) continue;
+            _setWallet(who[i], 0);
+            vm.prank(who[i]); staking.claimRewards();            // adds what is due, in this second and no other
+            assertGe(token.balanceOf(who[i]), _min(parked, W), "the parked is delivered first");
+            for (uint256 n = (_parked(who[i]) + W - 1) / W; n != 0; --n) {
+                parked = _parked(who[i]);
                 _setWallet(who[i], 0);
                 vm.prank(who[i]); staking.claimRewards();
-                assertGe(token.balanceOf(who[i]), _min(parked, W), "the parked is delivered first");
+                assertEq(token.balanceOf(who[i]), _min(parked, W), "a claim delivers a full wallet, or all that is left");
             }
-            assertEq(_parked(who[i]), 0, "parked left after two claims");
+            assertEq(_parked(who[i]), 0, "parked left after a claim per wallet of it");
         }
         assertEq(_cells(), staking.backing() + _excess() + _parkedTotal(), "cells == book + excess + parked, at the end");
     }

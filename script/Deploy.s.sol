@@ -39,20 +39,24 @@ pragma solidity 0.8.28;
 //   1. write the wallet in launcher() and commit the line: until then the three steps stop
 //   2. Deploy, and ReadBack with FUNDED_TOTAL_BZPX=0. With everything in its place it still ends in NOT CONFIRMED:
 //      until launched() names the contract, only the address you typed says which one it is
-//   3. write the address Deploy printed in launched(), commit the line, and run ReadBack again: now it passes
-//   4. take the first wallet's power to name roles away, signed by ADMIN_ADDRESS, and wait until it is in. It keeps
+//   3. take the first wallet's power to name roles away, signed by ADMIN_ADDRESS, and wait until it is in. It keeps
 //      ADMIN_ROLE, which is what pays:
 //        cast send --interactive --rpc-url "$RPC_URL" "$STAKING_ADDRESS" "revokeRole(bytes32,address)" 0x0000000000000000000000000000000000000000000000000000000000000000 <launcher()>
-//   5. count the RoleGranted events of the contract on an explorer. They are five: two of the constructor, three of
+//   4. count the RoleGranted events of the contract on an explorer. They are five: two of the constructor, three of
 //      Deploy. ReadBack says that the wallets it knows hold their roles, not that nobody else holds one: with any
 //      other number, somebody else signed with the first key. Leave that contract empty for good, and that wallet too
-//   6. see each address prove it is yours. Step 4 proves ADMIN_ADDRESS; TREASURY_ADDRESS and GUARDIAN_ADDRESS sign
+//   5. see each address prove it is yours. Step 3 proves ADMIN_ADDRESS; TREASURY_ADDRESS and GUARDIAN_ADDRESS sign
 //      a message ("cast wallet verify" checks it). The checksum finds a typo, not an address of somebody else, and
 //      the treasury never changes
+//   6. only now write the address Deploy printed in launched(), commit the line, and run ReadBack again: now it passes.
+//      Until here that contract could still be left behind; from here on it is the programme
 //   7. only now send the first 25000000 BZPX to launcher(), and not before; then FundTranche with 25000000, and
 //      ReadBack with the same total
 // The emission clock starts in the block that creates the contract, and what it releases with the reserve empty is
-// not paid later: pay the first tranche right after Deploy, and say where the contract is only then.
+// not paid later: pay the first tranche right after step 6, and say where the contract is only then.
+// Nothing in the contract waits for the first tranche: whoever finds it before can already stake in it. A deposit
+// earns nothing there until the reserve is funded, and in a contract left behind it never will; it comes out whole
+// when its lock ends.
 //
 // ONE PROGRAMME. While launched() is empty nothing was paid, and any contract may be left behind. Once it is written
 // and committed, that contract is the programme: neither launched() nor launcher() changes again, whatever a node
@@ -82,7 +86,9 @@ pragma solidity 0.8.28;
 //                       again stops. While it is still on its way the same step again pays once too, but only if
 //                       the node does not count what is pending as already sent, or the wallet holds less than two
 //                       tranches: wait until none of its transactions is pending
-//   RESERVE_DAYS        FundTranche: days of emission the reserve must cover after a tranche; 90 if not set
+//   RESERVE_DAYS        FundTranche: days of emission the reserve must cover after a tranche; 90 if not set. Asked of
+//                       the local copy, before anything is signed: the transactions do not carry it. ReadBack
+//                       prints how many days the reserve covers on the network ("Reserve dry at")
 //
 // RUN (any Foundry host). Without --broadcast a step shows what it would sign and sends nothing. Keep --slow: it
 // sends each transaction only once the one before it is in.
@@ -377,7 +383,7 @@ contract FundTranche is StakingStep {
         require(signer == p.deployer || signer == p.admin, "the signing wallet is neither launcher() nor ADMIN_ADDRESS");
         if (signer == p.deployer) _bare(p);
         // whoever signs: this line, and not what a node answers, says which contract is paid
-        require(launched() != address(0), "launched() is empty: run ReadBack first, with the total already paid, 0 before the first tranche. When NOT CONFIRMED is all it says, write there the address Deploy printed, commit the line, and only then fund it");
+        require(launched() != address(0), "launched() is empty: run ReadBack first, with the total already paid, 0 before the first tranche. When NOT CONFIRMED is all it says, and steps 3 to 5 at the top of this file are done, write there the address Deploy printed, commit the line, and only then fund it");
         _alone(p, address(_staking(p)));
         _fund(p, _staking(p), vm.envUint("PRIVATE_KEY"), _reserveDays());
     }
@@ -412,7 +418,7 @@ contract ReadBack is StakingStep {
         _alone(p, address(staking));
         // last, so that whatever else is wrong is said first. It does not say which address to write: that is
         // the one Deploy printed, and the one read here may be anybody's
-        require(launched() != address(0), "NOT CONFIRMED: launched() is empty. Write there the address Deploy printed, commit the line and run ReadBack again");
+        require(launched() != address(0), "NOT CONFIRMED: launched() is empty. Once steps 3 to 5 at the top of this file are done, write there the address Deploy printed, commit the line and run ReadBack again");
         console2.log("=== READ BACK FROM THE NETWORK: it is what the parameters say ===");
     }
 

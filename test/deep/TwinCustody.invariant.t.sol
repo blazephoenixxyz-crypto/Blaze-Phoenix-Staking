@@ -211,7 +211,8 @@ contract TwinHandler is Test {
     function tick(uint256 blocks) external {
         blocks = 1 + blocks % 30;
         fifth += blocks;
-        vm.warp(vm.getBlockTimestamp() + fifth / 5); vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(_min(vm.getBlockTimestamp() + fifth / 5, start + horizon));   // `_pass` counts what is left to the horizon
+        vm.roll(vm.getBlockNumber() + blocks);
         fifth %= 5;
     }
     function silence(uint256 d) external {
@@ -324,7 +325,20 @@ contract TwinHandler is Test {
         _claim(u, debts);
         (uint256 st,,,,,,,,,,,,,) = s[1].getUserInfo(u);
         if (!everBorrowed[u] && st != principal[u]) return ("a wallet that never borrowed does not have its principal", 0);
-        if (st == 0) return (_off("a claim", _has(u) + _quoted(u), had + earned), 0);
+        if (st == 0) {
+            // Nothing staked: the claim above is the whole exit, and what it was quoted has to be in hand, not quoted still.
+            for (uint256 k; _quoted(u) != 0 && k < users.length; ++k) {
+                uint256 loss = s[1].totalBadDebt();
+                if (loss == 0) break;
+                vm.startPrank(SINK); t[1].approve(address(s[1]), loss);
+                (bool paid, ) = address(s[1]).call(abi.encodeCall(BlazePhoenixStaking.absorbBadDebt, (loss))); vm.stopPrank();
+                if (!paid) return ("the booked loss cannot be paid", how);
+                how |= PAID;
+                _claim(u, debts);
+            }
+            if (_quoted(u) != 0) return ("a claim is still owed to a wallet with nothing staked", how);
+            return (_off("a claim", _has(u), had + earned), how);
+        }
         (bool ok, bool deferred) = _leave(u, st, debts);
         if (!ok) { how = AGAIN; _claim(u, debts); (ok, deferred) = _leave(u, st, debts); }
         // A booked loss shuts this door for everybody (docs/KNOWN_ISSUES.md). Nothing else may, and paying
