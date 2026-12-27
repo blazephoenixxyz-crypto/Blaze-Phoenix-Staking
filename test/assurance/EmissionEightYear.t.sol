@@ -103,7 +103,7 @@ contract EmissionEightYearTest is Base {
 
     function _twin() internal returns (BlazePhoenixStaking s) {
         vm.prank(admin);
-        s = new BlazePhoenixStaking(address(token), treasury);
+        s = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         address[5] memory who = [admin, alice, bob, carol, keeper];
         for (uint256 i; i < who.length; ++i) { vm.prank(who[i]); token.approve(address(s), type(uint256).max); }
     }
@@ -315,7 +315,7 @@ contract EmissionEightYearTest is Base {
         k     = bound(k, 2, 24);
         from  = bound(from, 0, LENGTH - 91 days);                // a 90-day lock still fits
         len   = bound(len, k, 3 * 365 days);                     // long enough to cross a turn, or the close
-        stake = bound(stake, 1_000e18, 30_000_000e18);           // weight >= MIN_EMISSION_WEIGHT: no damping
+        stake = bound(stake, 1_000e18, 15_000_000e18);           // weight >= MIN_EMISSION_WEIGHT: no damping
         BlazePhoenixStaking once = staking;
         BlazePhoenixStaking many = _twin();
         vm.startPrank(admin);
@@ -362,9 +362,9 @@ contract EmissionEightYearTest is Base {
 
     /// Three holders entering in one block: the order they entered in changes nobody's reward.
     function testFuzz_PermutingTheDepositOrder_ChangesNobodysReward(uint256 sa, uint256 sb, uint256 sc, uint256 len) public {
-        sa  = bound(sa, 1e18, 30_000_000e18);
-        sb  = bound(sb, 1e18, 30_000_000e18);
-        sc  = bound(sc, 1e18, 30_000_000e18);
+        sa  = bound(sa, 1e18, 15_000_000e18);
+        sb  = bound(sb, 1e18, 15_000_000e18);
+        sc  = bound(sc, 1e18, 15_000_000e18);
         len = bound(len, 1 days, 2 * PERIOD + 30 days);          // up to past the second turn
         BlazePhoenixStaking fwd = staking;
         BlazePhoenixStaking rev = _twin();
@@ -438,8 +438,8 @@ contract EmissionEightYearTest is Base {
     }
 
     function test_TheLargestWalletWeight_ReleasesTheWholeWindow_AndNotAWeiMore() public {
-        (uint256 w, uint256 released, uint256 window) = _straddle(30_000_000e18, 30_000_000e18);
-        assertEq(w, 93_000_000e18, "fixture: two full wallets at 2.00x and 1.10x");
+        (uint256 w, uint256 released, uint256 window) = _straddle(15_000_000e18, 15_000_000e18);
+        assertEq(w, 46_500_000e18, "fixture: two full wallets at 2.00x and 1.10x");
         assertEq(released, window, "a large book released something else than the schedule");
     }
 
@@ -451,7 +451,7 @@ contract EmissionEightYearTest is Base {
         vm.prank(admin);
         staking.fundEmission(ALL);
         vm.prank(alice);
-        staking.deposit(30_000_000e18, 2555);
+        staking.deposit(15_000_000e18, 2555);
         for (uint256 h = 1; h <= 16; ++h) {                      // every half year: year marks and turns
             uint256 mark = start + h * (YEAR / 2);
             for (uint256 o; o < 3; ++o) {
@@ -478,7 +478,7 @@ contract EmissionEightYearTest is Base {
         vm.prank(admin);
         staking.fundEmission(funded);
         vm.prank(alice);
-        staking.deposit(30_000_000e18, 2555);
+        staking.deposit(15_000_000e18, 2555);
         for (uint256 h = 1; h <= 17; ++h) {
             uint256 t = start + h * (YEAR / 2);
             vm.warp(t);
@@ -499,7 +499,7 @@ contract EmissionEightYearTest is Base {
         vm.prank(admin);
         staking.fundEmission(first);
         vm.prank(alice);
-        staking.deposit(30_000_000e18, 2555);
+        staking.deposit(15_000_000e18, 2555);
         vm.warp(start + PERIOD - 30 days);
         vm.roll(vm.getBlockNumber() + 20);
         _poke(staking);
@@ -525,7 +525,7 @@ contract EmissionEightYearTest is Base {
     function testFuzz_QuoteEqualsExecution_AtEveryTurnOneSecondEitherSide(uint256 k, uint256 o, uint256 stake) public {
         k     = bound(k, 1, 4);
         o     = bound(o, 0, 2);
-        stake = bound(stake, 1e18, 30_000_000e18);
+        stake = bound(stake, 1e18, 15_000_000e18);
         vm.prank(admin);
         staking.fundEmission(ALL);
         vm.prank(alice);
@@ -547,7 +547,7 @@ contract EmissionEightYearTest is Base {
         vm.prank(admin);
         staking.fundEmission(ALL);
         vm.prank(alice);
-        staking.deposit(30_000_000e18, 2555);
+        staking.deposit(15_000_000e18, 2555);
         for (uint256 p; p < 4; ++p) {
             vm.warp(start + p * PERIOD + PERIOD / 3);
             vm.roll(vm.getBlockNumber() + 20);

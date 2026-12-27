@@ -132,8 +132,9 @@ This identity is enforced in two complementary ways:
 - **Permissionless breaker — but only on proven insolvency.** `tripBreaker()` lets **anyone** halt
   the protocol, but *only* when the chain itself proves insolvency: it requires `_hardBreach()`
   (`balance + dust < owed`), an objective, un-spoofable on-chain condition. Nobody can lower the
-  contract's balance except through flows that lower `owed` by the same amount, and donations only
-  raise it — so the breaker can fire **only on a genuine shortfall** (a real bug/theft, a
+  contract's balance except through flows that lower `owed` by the same amount, and a
+  donation never lowers it (sent to a custody cell it counts, sent to the staking address it does
+  not) — so the breaker can fire **only on a genuine shortfall** (a real bug/theft, a
   token-level failure, or recorded bad debt the reserve could not cover), never on healthy state. It is **reversible**: if the reading was transient,
   the admin calls `cancelEmergency()` once `_hardBreach()` clears (for recorded bad debt, after
   `absorbBadDebt` covers it), so the worst a spurious trip can
@@ -267,7 +268,9 @@ with `lockInfoOf(user)` (its `unlockTime` gives the time left), `maxLockDaysAvai
   distributed, dust weights included.
 - **Deterministic emission:** empty-pool intervals advance the clock (emission stays in reserve),
   so a latecomer can never capture an accumulated backlog.
-- **Flash-loan guard:** `MIN_DEPOSIT_BLOCKS` between deposit and withdraw/claim/lock.
+- **Flash-loan guard:** `MIN_DEPOSIT_BLOCKS` between a deposit and `withdraw`, `claimPureYield` or `lock`.
+  It starts again when a repayment or a liquidation clears the debt. It counts blocks, not seconds: what it
+  stops is capital that lives in one transaction or one block.
 - **`repay` works while paused** (a borrower must always be able to de-risk).
 - **Incremental emission funding:** `fundEmission` may be called multiple times, with cumulative
   funding hard-capped at `TOTAL_REWARDS` (`totalEmissionFunded`). No one-shot deploy risk.
@@ -276,9 +279,11 @@ with `lockInfoOf(user)` (its `unlockTime` gives the time left), `maxLockDaysAvai
 
 BZPX is assumed to be a **standard, well-behaved ERC-20**: no receiver blacklist/freeze, no
 fee-on-transfer or rebasing (the conservation identity needs `amount sent == amount received`),
-and no transfer pause that can trap the protocol. Transfer hooks are tolerated (every entry point that
-transfers tokens is `nonReentrant`, and `maintStep` / `lockStep` accept only the contract itself). These hold by construction for BZPX; they are listed as explicit invariants for
-any fork against a different asset.
+and no transfer pause that can trap the protocol. Transfer hooks are tolerated: every entry point that
+transfers tokens is `nonReentrant`, and so are `tripBreaker` and `syncEquity`, which judge or write the
+book; `maintStep` / `lockStep` accept only the contract itself. These are
+assumptions about the token, not something this contract enforces: `docs/KNOWN_ISSUES.md` says what happens
+if transfers of BZPX ever stop.
 
 ---
 
@@ -288,7 +293,8 @@ any fork against a different asset.
 |---|---|
 | Total emission (one contract, on Base only) | 135,000,000 BZPX over 8 years — a linear base (90M) plus a bonus (45M) that halves every two years, 4 periods (see below) |
 | Deployments | one contract, on Base only, capped at 135,000,000 BZPX |
-| Max stake / wallet | 30,000,000 BZPX |
+| Max stake / wallet | 15,000,000 BZPX |
+| Custody | cells of at most `cellCap`, the token's per-wallet cap measured at deployment (`BlazePhoenixCustody`) |
 | Max LTV (on effective stake) | 50% |
 | Max protocol utilisation (`totalDebt / totalStaked`, checked at borrow) | 75% |
 | Liquidation threshold | 95% |

@@ -830,7 +830,7 @@ The protocol is tested by two complementary suites:
 `test/BlazePhoenixStaking.t.sol`:
 
 - **12 unit tests** mirroring the JS suite (incl. incremental funding cap)
-- **5 stress tests**:
+- **6 stress tests**:
   - `test_stress_gasExhaustion_maintMax` — fuzz: budget ≤ `MAINT_MAX_SCAN`, deposit gas bounded
   - `test_stress_timegap_budgetCap` — fuzz: budget clamped across 0..365-day gaps
   - `test_stress_solvency_maxKinkUtilization` — solvency + repayability under high utilisation
@@ -878,17 +878,29 @@ nine real-EVM suites of 9.1 gate the same build.
 **Constructor arguments:**
 
 ```solidity
-constructor(address bzpx_, address treasury_)
+constructor(address bzpx_, address treasury_, uint256 cellCap_)
 ```
 
 - `bzpx_` — the BZPX token address (immutable after deploy)
 - `treasury_` — sole destination for protocol reserve withdrawals (immutable)
+- `cellCap_` — the most one custody address may hold: the token's per-wallet cap, read from the
+  token at deployment (`type(uint256).max` for a token without one)
 
-After deploy, the admin must:
-1. Call `grantRole(keccak256("GUARDIAN_ROLE"), guardian)` to enable
-   `pause()` / `declareEmergency()`
-2. Call `fundEmission(amount)` to seed the reward reserve. This is **incremental** — it may be
-   called multiple times, with cumulative funding hard-capped at 135,000,000 BZPX.
+`script/Deploy.s.sol` launches the contract in two runs, one that creates and one that pays. The
+first, `Deploy`, creates the contract and then names the roles:
+1. It grants `GUARDIAN_ROLE`, which can call `pause()` and `declareEmergency()`. The constructor
+   grants it to nobody.
+2. It grants `ADMIN_ROLE` and `DEFAULT_ADMIN_ROLE` to a second wallet. The wallet that deploys has
+   both from the constructor.
+
+`Deploy` moves no BZPX and approves none. The address it created is then written in the script, in
+`launched()`. The second run, `FundTranche`, calls `fundEmission(amount)` with the first tranche, at
+most the token's per-wallet cap. It pays only the contract that `launched()` names, and only if no
+role is missing in it. `ReadBack` signs nothing: after each run it reads the contract from the
+network and compares it with the parameters.
+
+Funding is **incremental**: `FundTranche` pays each later tranche too, with cumulative funding
+hard-capped at 135,000,000 BZPX. The emission clock starts in the block that creates the contract.
 
 ---
 

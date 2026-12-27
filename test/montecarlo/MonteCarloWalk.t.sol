@@ -24,10 +24,11 @@ pragma solidity 0.8.28;
 import {Test, console2} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {MockERC20} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract MonteCarloWalkTest is Test {
     uint256 internal constant DUST = 1e10;                  // CONSERVATION_DUST
-    uint256 internal constant CAP  = 30_000_000e18;         // MAX_STAKE_PER_WALLET
+    uint256 internal constant CAP  = 15_000_000e18;         // MAX_STAKE_PER_WALLET
     uint256 internal constant MINW = 1_000e18;              // MIN_EMISSION_WEIGHT
     uint256 internal constant T0   = 1_900_000_000;
     uint256 internal constant SHARE_EVERY = 8;
@@ -102,7 +103,7 @@ contract MonteCarloWalkTest is Test {
         vm.roll(1);
         token = new MockERC20();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         vm.prank(admin);
         staking.grantRole(keccak256("GUARDIAN_ROLE"), address(this));
         token.mint(admin, 135_000_000e18);
@@ -235,15 +236,16 @@ contract MonteCarloWalkTest is Test {
         } else if (a == 10) {
             if (emergencyOpen) return false;
             uint256 amt = _uni(1, 100_000e18);
-            if (token.balanceOf(who) < amt) return false;
-            vm.prank(who); token.transfer(address(staking), amt);
+            if (token.balanceOf(who) < amt || Pot.live(staking) == 0) return false;
+            address cell = Pot.cell(staking);
+            vm.prank(who); token.transfer(cell, amt);
             donated += amt; ok = true;
         } else if (a == 11) {
             if (settled < EMERGENCY_AFTER || lossInjected > 0) return false;
-            uint256 pot = token.balanceOf(address(staking));
+            uint256 pot = Pot.held(staking);
             uint256 cut = _lossCut(pot);
             if (cut == 0 || cut > pot) return false;
-            deal(address(token), address(staking), pot - cut);
+            Pot.lose(staking, cut);
             lossInjected += cut; ok = true;
         } else if (a == 12) {
             vm.prank(who);
@@ -286,7 +288,7 @@ contract MonteCarloWalkTest is Test {
         }
         if (!emergencyOpen && staking.emergencyMode()) {
             emergencyOpen = true;
-            backingAtEmergency = token.balanceOf(address(staking));
+            backingAtEmergency = Pot.book(staking);
         }
         // MC-SHARE for the actor touched, read at a settled instant only (amendment A1 in
         // docs/MONTE_CARLO.md: a quote projects the open window, the counters do not).
@@ -313,7 +315,7 @@ contract MonteCarloWalkTest is Test {
 
     // ── the invariants, after every action ───────────────────────────────────
     function _check(uint256 k, uint256 j, uint256 i, uint256 act) internal {
-        uint256 lhs = token.balanceOf(address(staking)) + staking.totalBadDebt() + lossInjected;
+        uint256 lhs = Pot.held(staking) + staking.totalBadDebt() + lossInjected;
         uint256 staked = staking.totalStaked();
         uint256 debt = staking.totalDebt();
         uint256 netP = staked >= debt ? staked - debt : 0;
@@ -327,14 +329,14 @@ contract MonteCarloWalkTest is Test {
         if (diff > DUST && !breached) {
             _fail("MC-CONSERVE identity broken beyond DUST");
             uint256[] memory t = new uint256[](12);
-            t[0] = token.balanceOf(address(staking)); t[1] = staking.totalBadDebt(); t[2] = lossInjected; t[3] = staked; t[4] = debt;
+            t[0] = Pot.held(staking); t[1] = staking.totalBadDebt(); t[2] = lossInjected; t[3] = staked; t[4] = debt;
             t[5] = staking.rewardReserve(); t[6] = staking.protocolReserve(); t[7] = dist; t[8] = paid; t[9] = donated; t[10] = haircutRetained;
             t[11] = lhs > rhs ? 1 : 0;
             console2.log(string.concat("X\t", _tsv(t)));
         }
         if (diff > maxDiff) { maxDiff = diff; maxDiffAt = i; }
 
-        if (lhs + DUST < staking.owed()) _fail("MC-SOLVENT backing + bad debt + loss < owed");
+        if (Pot.book(staking) + staking.totalBadDebt() + lossInjected + DUST < staking.owed()) _fail("MC-SOLVENT backing + bad debt + loss < owed");
         if (paid > dist + DUST) _fail("MC-PAID totalRewardsPaid above totalRewardDistributed (INV-16 as the repository states it)");
 
         uint256 released = staking.totalEmissionFunded() - staking.rewardReserve();

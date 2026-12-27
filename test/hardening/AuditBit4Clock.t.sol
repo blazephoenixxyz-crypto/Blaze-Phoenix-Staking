@@ -43,13 +43,18 @@ contract AuditBit4ClockTest is Base {
         for (uint256 i; i < borrowers.length; ++i) s += _tracked(borrowers[i]);
     }
 
-    function _borrower(uint256 i, uint256 lockDays) internal returns (address who) {
+    function _borrower(uint256 i, uint256 lockDays) internal returns (address) {
+        return _borrower(i, lockDays, type(uint256).max);
+    }
+
+    /// `loan`, or the most the position may borrow if that is less.
+    function _borrower(uint256 i, uint256 lockDays, uint256 loan) internal returns (address who) {
         who = address(uint160(0x5000 + i));
         token.mint(who, 500_000_000e18);
         vm.prank(who); token.approve(address(staking), type(uint256).max);
         vm.prank(who); staking.deposit(1_000_000e18, lockDays);
         uint256 maxB = staking.maxBorrowOf(who);
-        vm.prank(who); staking.borrow(maxB);
+        vm.prank(who); staking.borrow(loan < maxB ? loan : maxB);
         borrowers.push(who);
     }
 
@@ -166,11 +171,14 @@ contract AuditBit4ClockTest is Base {
     function test_BIT4_staysClearWhenACarrierIsAttributedWithoutResync_12y() public { _carrier(12 * 365); }
     function test_BIT4_staysClearWhenACarrierIsAttributedWithoutResync_30y() public { _carrier(30 * 365); }
 
-    /// Emergency: `syncEquity` attributes the frozen interest and refreshes equity, weights unchanged.
+    /// Emergency: `syncEquity` attributes the frozen interest. In 60 years it passes the debt of every loan here. A
+    /// position at the most it could borrow is under water by then: the sync writes it off, weight included. One that
+    /// borrowed 30% still has equity and keeps its weight, so at the end the weights are above maxBoost x totalStaked,
+    /// and only a bound that counts the attributed interest stays clear.
     function test_BIT4_staysClearThroughAnEmergencySync() public {
-        for (uint256 i; i < 60; ++i) _borrower(i, 2555);
+        for (uint256 i; i < 60; ++i) _borrower(i, 2555, i % 2 == 0 ? type(uint256).max : 300_000e18);
         vm.roll(block.number + 11);
-        vm.warp(block.timestamp + 30 * 365 days);
+        vm.warp(block.timestamp + 60 * 365 days);
         vm.roll(block.number + 12);
         _guardian();
         vm.prank(keeper); staking.declareEmergency();
@@ -179,6 +187,8 @@ contract AuditBit4ClockTest is Base {
             staking.syncEquity(borrowers[i]);
             _assertSoundReading("emergency, syncing");
         }
+        assertGt(staking.totalBoostedEffective() * BASE, staking.totalStaked() * staking.boostByDays(2555),
+            "setup: the weights are above maxBoost x totalStaked");
         assertEq(staking.totalBoostedEffective(), _sumTracked(), "accumulator == sum of tracked weights");
     }
 

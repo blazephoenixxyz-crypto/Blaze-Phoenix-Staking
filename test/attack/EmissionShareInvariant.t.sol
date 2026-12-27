@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Test} from "forge-std/Test.sol";
 import {Base, MockERC20} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice Stateful handler: stake / unstake / claim / warp over four debt-free actors, amounts from
 ///         1 wei to 5M, time from 0 s to 400 days a step, across the whole curve and past it.
@@ -81,7 +82,7 @@ contract EmissionShareHandler is Test {
         address a = actors[who % 4];
         amt = who % 3 == 0 ? bound(amt, 1, 2_000e18) : bound(amt, 1, 5_000_000e18);
         (uint256 st, , , , , , , , , , , , , ) = staking.getUserInfo(a);
-        if (st + amt > 30_000_000e18 || clock >= staking.emissionEnd() || staking.maxLockDaysAvailable() < 90) return;
+        if (st + amt > 15_000_000e18 || clock >= staking.emissionEnd() || staking.maxLockDaysAvailable() < 90) return;
         vm.prank(a); staking.deposit(amt, 90);
     }
 
@@ -131,7 +132,7 @@ contract EmissionShareInvariantTest is Base {
         assertLe(paid, dist, "ATK-INV: paid above distributed");
         assertLe(dist, c, "ATK-INV: distributed above the literal curve");
         assertLe(c, staking.TOTAL_REWARDS(), "ATK-INV: curve above the cap");
-        assertGe(token.balanceOf(address(staking)) + 1e10, staking.owed(), "ATK-INV: backing below owed");
+        assertGe(Pot.book(staking) + 1e10, staking.owed(), "ATK-INV: backing below owed");
     }
 
     /// No actor ever receives more than its time-weighted share of the literal curve. Slack

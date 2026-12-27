@@ -14,7 +14,7 @@
 //    3. scaling study                — separates rounding dust from a real leak by exponent
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED, cellOf, parkedOf } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY;
@@ -88,7 +88,7 @@ async function world({ fundAll = true, actors = 6 } = {}) {
     users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   }
   const token = await chain.deploy(art.Token, admin);
-  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
   const S = staking.addr.toString();
   for (const u of [admin, ...users]) {
     await token.send(admin, 'mint', [u.hex, E18(500_000_000)]);
@@ -251,7 +251,8 @@ async function stagedWorld({ borrowers = 3, stake = E18(10_000_000), ltv = 40n, 
   // weight is already zero — a debt-free lever would hand the windfall it
   // creates to the honest stakers instead of capturing it.
   if (lever) {
-    await staking.send(users[5], 'deposit', [E18(30_000_000), 365]);
+    const full = await staking.send(users[5], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
+    if (!full.ok) throw new Error(`the lever never entered: ${full.revert}`);
     chain.mine(11);
     await staking.send(users[5], 'borrow', [E18(1000)]);          // seed debt
   }
@@ -365,7 +366,8 @@ async function MR_jit() {
 
   // treatment arm: identical timeline, then a JIT staker enters immediately before realisation
   const jit = await stagedWorld({ borrowers: 1, idleDays: 30n });
-  await jit.staking.send(jit.users[4], 'deposit', [E18(30_000_000), 90]);  // enters + triggers sweep
+  const jitIn = await jit.staking.send(jit.users[4], 'deposit', [await jit.staking.call('MAX_STAKE_PER_WALLET'), 90]);  // enters + triggers sweep
+  if (!jitIn.ok) throw new Error(`the JIT staker never entered: ${jitIn.revert}`);
   const jitIncumbent = BigInt(await jit.staking.call('pendingPureYield', [jit.users[0].hex]));
   const jitNewcomer = BigInt(await jit.staking.call('pendingPureYield', [jit.users[4].hex]));
 
@@ -927,7 +929,7 @@ async function mockScenarios() {
   {
     const w = await world();
     const { staking, users } = w;
-    const ok1 = await staking.send(users[0], 'deposit', [E18(30_000_000), 365]);
+    const ok1 = await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
     check(ok1.ok, 'MOCK: deposit up to MAX_STAKE_PER_WALLET succeeds', `got ${ok1.revert}`);
     check(BigInt((await staking.call('getUserInfo', [users[0].hex]))[12]) === 0n,
           'MOCK: remaining capacity reads zero at the cap');
@@ -1005,13 +1007,18 @@ async function mockScenarios() {
     await staking.send(users[0], 'deposit', [E18(1_000_000), 90]);
     w.chain.warp(30n * DAY); w.chain.mine(11);
     await token.send(users[0], 'setFailNextTransfer', [true]);
+    const due = BigInt(await staking.call('pendingRewards', [users[0].hex]));
+    const balBefore = BigInt(await token.call('balanceOf', [users[0].hex]));
     const r = await staking.send(users[0], 'claimRewards', []);
-    check(!r.ok && r.revert === 'Staking__TransferFailed',
-          'MOCK: a refused payout reverts the whole claim rather than losing the entitlement',
+    // Specification changed in c5 (E2, stk-1221): a refused payout is no longer a revert. Custody
+    // offers the part again on the receiver's room; this mock clears its flag before returning
+    // false, so the second offer is taken and nothing is lost.
+    check(r.ok, 'MOCK: a refused payout is offered again rather than reverting the claim',
           `got ${r.revert}`);
-    // The mock clears its own flag before returning false, but that write is rolled back with
-    // the reverting transaction — so the flag genuinely survives. Clear it explicitly.
-    await token.send(users[0], 'setFailNextTransfer', [false]);
+    const got = BigInt(await token.call('balanceOf', [users[0].hex])) - balBefore
+              + await parkedOf(w.chain, staking, users[0].hex);
+    check(due > 0n && got === due, 'MOCK: delivered + parked == the entitlement, to the wei',
+          `due ${due}, got ${got}`);
     const after = await staking.send(users[0], 'claimRewards', []);
     check(after.ok, 'MOCK: the claim succeeds once the token behaves again', `got ${after.revert}`);
     const p = await probe(w);
@@ -1054,9 +1061,13 @@ async function mockScenarios() {
 
     const exit = await staking.send(users[1], 'emergencyWithdraw', []);
     check(exit.ok, 'MOCK: emergencyWithdraw remains open in emergency', `got ${exit.revert}`);
+    // Specification changed in c5 (stk-1221, accepted 21/12): a caller without a position is no
+    // longer refused with Staking__NoStake; the second exit pays only what custody parked for it
+    // (nothing here) and moves no total.
+    const owedBefore = BigInt(await staking.call('owed'));
     const twice = await staking.send(users[1], 'emergencyWithdraw', []);
-    check(!twice.ok && twice.revert === 'Staking__NoStake', 'MOCK: a drained position cannot exit twice',
-          `got ${twice.revert}`);
+    check(twice.ok && BigInt(await staking.call('owed')) === owedBefore,
+          'MOCK: a drained position exits twice as a no-op', `got ${twice.revert}`);
 
     const cancel = await staking.send(admin, 'cancelEmergency', []);
     check(cancel.ok, 'MOCK: a solvent protocol can leave emergency', `got ${cancel.revert}`);
@@ -1147,7 +1158,7 @@ async function mockScenarios() {
   {
     const w = await world();
     const { staking, chain, users } = w;
-    await staking.send(users[0], 'deposit', [E18(20_000_000), 90]);   // debt-free
+    await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 90]);   // debt-free
     await staking.send(users[1], 'deposit', [E18(10_000_000), 365]); chain.mine(11);
     const inf = await staking.call('getUserInfo', [users[1].hex]);
     await staking.send(users[1], 'borrow', [BigInt(inf[3])]);
@@ -1172,7 +1183,8 @@ async function mockScenarios() {
     const inf = await staking.call('getUserInfo', [users[1].hex]);
     await staking.send(users[1], 'borrow', [BigInt(inf[3])]);
     chain.warp(60n * DAY); chain.mine(11);
-    await staking.send(users[4], 'deposit', [E18(30_000_000), 90]);   // JIT enters, drives nothing
+    const jitIn = await staking.send(users[4], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 90]);   // JIT enters, drives nothing
+    if (!jitIn.ok) throw new Error(`the JIT staker never entered: ${jitIn.revert}`);
     const jitAtEntry = BigInt(await staking.call('pendingPureYield', [users[4].hex]));
     await staking.send(users[2], 'deposit', [E18(1_000), 90]);        // SOMEONE ELSE realises
     const jitAfter = BigInt(await staking.call('pendingPureYield', [users[4].hex]));
@@ -1189,8 +1201,17 @@ async function mockScenarios() {
     const { staking, token, users, admin } = w;
     await staking.send(users[0], 'deposit', [E18(5_000_000), 365]);
     const p0 = await probe(w);
+    // Two raw transfers, two outcomes (stk-1221): the staking address is not custody, so what
+    // lands there stays outside the book; what lands in a live cell is backing.
     await token.send(admin, 'transfer', [staking.addr.toString(), E18(1_000_000)]);
+    const pRaw = await probe(w);
+    check(pRaw.backing === p0.backing && pRaw.owed === p0.owed,
+          'ADVERSARIAL: tokens sent raw to the staking address stay outside the book',
+          `backing moved by ${fmt(pRaw.backing - p0.backing)}`);
+    await token.send(admin, 'transfer', [cellOf(art, token, staking), E18(1_000_000)]);
     const p1 = await probe(w);
+    check(p1.backing === p0.backing + E18(1_000_000), 'ADVERSARIAL: tokens sent raw to a live cell are backing',
+          `backing moved by ${fmt(p1.backing - p0.backing)}`);
     console.log(`     donated 1,000,000 → backing ${fmt(p0.backing)}→${fmt(p1.backing)}, owed ${fmt(p0.owed)}→${fmt(p1.owed)}`);
     check(p1.owed === p0.owed, 'ADVERSARIAL: a donation does not inflate what the protocol owes',
           `owed moved by ${fmt(p1.owed - p0.owed)}`);
@@ -1217,7 +1238,7 @@ async function mockScenarios() {
   {
     const w = await world();
     const { staking, chain, users } = w;
-    await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+    await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
     await staking.send(users[1], 'deposit', [E18(1_000_000), 90]);
     chain.mine(11);
     const inf = await staking.call('getUserInfo', [users[1].hex]);

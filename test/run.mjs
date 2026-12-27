@@ -1,7 +1,7 @@
 // BlazePhoenix Staking — integrity & edge-case suite (real EVM, offline).
 //   node test/run.mjs
 import { compileAll } from './compile.mjs';
-import { Chain, Contract, ok, eq, approx, test, summary, E18 } from './lib.mjs';
+import { Chain, Contract, ok, eq, approx, test, summary, E18, UNCAPPED } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY;
@@ -20,7 +20,7 @@ async function setup() {
   const guardian = await chain.fund('guardian', '0x' + '77'.repeat(32));
 
   const token = await chain.deploy(art.Token, admin);
-  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
 
   for (const u of [admin, alice, bob, carol, keeper]) {
     await token.send(admin, 'mint', [u.hex, E18(200_000_000)]);
@@ -95,7 +95,8 @@ await test('top-up can only EXTEND the lock, never shorten', async () => {
 
 await test('per-wallet stake cap enforced', async () => {
   const { staking, alice } = await setup();
-  await staking.send(alice, 'deposit', [E18(30_000_000), 90]);
+  const full = await staking.send(alice, 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 90]);
+  ok(full.ok, `the cap itself is accepted (${full.revert})`);
   const r = await staking.send(alice, 'deposit', [E18(1), 90]);
   ok(!r.ok && r.revert === 'Staking__CapExceeded', `over cap -> CapExceeded (${r.revert})`);
 });

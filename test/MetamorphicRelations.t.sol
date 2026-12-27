@@ -209,7 +209,7 @@ contract MetamorphicRelationsTest is Base {
     /// (`_postUnlockAtBase`), with bob's N and D exactly twice alice's and N <= D, which adds at
     /// most 1 more: |pending_b - 2 pending_a| <= 2.
     function testFuzz_TwiceTheStakeEarnsTwiceTheReward(uint256 tokens, uint256 lockDays, uint256 dt) public {
-        tokens   = bound(tokens, 1_000, 15_000_000);
+        tokens   = bound(tokens, 1_000, 7_500_000);   // 2 * A is at most one wallet's cap
         lockDays = bound(lockDays, 90, MAXD);
         dt       = bound(dt, 1 hours, 4 * 365 days);
         uint256 A = tokens * 1e18;
@@ -233,8 +233,8 @@ contract MetamorphicRelationsTest is Base {
     /// resync to the same weight as one deposit of a + b; the reward debt is taken at the same
     /// accumulator. Expected exactly equal.
     function testFuzz_SplitDepositEarnsWhatOneDepositEarns(uint256 a, uint256 b, uint256 lockDays, uint256 dt) public {
-        a        = bound(a, 1, 10_000_000e18);
-        b        = bound(b, 1_000e18, 10_000_000e18);
+        a        = bound(a, 1, 7_500_000e18);        // a + b is at most one wallet's cap
+        b        = bound(b, 1_000e18, 7_500_000e18);
         lockDays = bound(lockDays, 90, MAXD);
         dt       = bound(dt, 1 hours, 4 * 365 days);
         uint256 t0 = this.clockTs();

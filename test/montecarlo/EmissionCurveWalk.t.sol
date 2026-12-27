@@ -23,6 +23,7 @@ pragma solidity 0.8.28;
 import {console2} from "forge-std/console2.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract EmissionCurveWalkTest is Base {
     string  internal constant SEED_COMMIT = "385b297";               // the commit that introduced the schedule
@@ -33,7 +34,7 @@ contract EmissionCurveWalkTest is Base {
     uint256 internal constant BASE     = 90_000_000e18;
     uint256 internal constant MIN_W    = 1_000e18;
     uint256 internal constant WAD      = 1e18;
-    uint256 internal constant CAP      = 30_000_000e18;
+    uint256 internal constant CAP      = 15_000_000e18;
     uint256 internal constant FLOOR_DUST = 91_488_000;              // 43_776_000 + 47_712_000 (derived)
     address internal constant STRANGER = address(0x57A6E);
 
@@ -169,7 +170,7 @@ contract EmissionCurveWalkTest is Base {
         // EC-7  every quoted reward is backed by tokens the contract holds outside stake and reserve
         uint256 quoted;
         for (uint256 a; a < actors.length; ++a) quoted += s.pendingRewards(actors[a]);
-        uint256 held = token.balanceOf(address(s));
+        uint256 held = Pot.held(s);
         if (held < s.totalStaked() + res) { _fail("EC-7 pot under stake + reserve", j, i); return; }
         held -= s.totalStaked() + res;
         if (quoted > held) { _fail("EC-7 unbacked quote", j, i); return; }
@@ -315,7 +316,7 @@ contract EmissionCurveWalkTest is Base {
         vm.warp(1_800_000_000 + _draw() % 30 days);
         vm.roll(1_000_000);
         vm.prank(admin);
-        s = new BlazePhoenixStaking(address(token), treasury);
+        s = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         start = s.emissionStart();
         end   = s.emissionEnd();
         lastShadow = s.lastRewardTime();

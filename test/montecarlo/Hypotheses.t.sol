@@ -16,6 +16,7 @@ pragma solidity 0.8.28;
 // =============================================================================
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract HypothesesTest is Base {
     uint256 internal constant DUST = 1e10;
@@ -28,7 +29,7 @@ contract HypothesesTest is Base {
     uint256 internal constant RX = 380_517_503_805_175_038;    // floor((S / 2) / P)
     uint256 internal constant TOTAL = 135_000_000e18;
     uint256 internal constant MINW = 1_000e18;
-    uint256 internal constant CAP = 30_000_000e18;
+    uint256 internal constant CAP = 15_000_000e18;
 
     function setUp() public override {
         super.setUp();
@@ -178,17 +179,17 @@ contract HypothesesTest is Base {
         vm.warp(T0 + 400 days);
         for (uint256 i = 0; i < 10; i++) { vm.prank(who[i]); staking.claimRewards(); }   // attribute everyone
         uint256 equity = staking.totalPositiveEquity();
-        deal(address(token), address(staking), equity / 4);                                 // pot = E / 4
+        Pot.lose(staking, Pot.held(staking) - equity / 4);                                 // pot = E / 4
         vm.prank(keeper);
         staking.tripBreaker();
         assertTrue(staking.emergencyMode(), "H5: breaker did not open the emergency");
-        uint256 backingAtEntry = token.balanceOf(address(staking));
+        uint256 backingAtEntry = Pot.book(staking);
         for (uint256 i = 0; i < 10; i++) staking.syncEquity(who[i]);
         assertLt(backingAtEntry, staking.totalPositiveEquity(), "H5: fixture is not breached");
         uint256 paidSum = 0;
         for (uint256 i = 0; i < 10; i++) {
             (uint256 st, uint256 db,,,,, uint256 pr, uint256 py,,,,,,) = staking.getUserInfo(who[i]);
-            uint256 pot = token.balanceOf(address(staking));
+            uint256 pot = Pot.held(staking);
             uint256 e = staking.totalPositiveEquity();
             uint256 before = token.balanceOf(who[i]);
             vm.prank(who[i]);

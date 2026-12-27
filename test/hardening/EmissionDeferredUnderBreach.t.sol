@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice EMIS-DEFER. Oracle: while the pot cannot cover every claim (`isSolvent() == false`), no
 ///         transaction pays emission at par, whichever door reaches the settlement (the owner's
@@ -32,15 +33,15 @@ contract EmissionDeferredUnderBreachTest is Base {
         staking.grantRole(keccak256("GUARDIAN_ROLE"), keeper);
         vm.prank(keeper);
         staking.pause();
-        uint256 pot = token.balanceOf(address(staking));
-        vm.prank(address(staking));
-        token.transfer(SINK, pot);
+        uint256 pot = Pot.held(staking);
+        Pot.loseTo(staking, pot, SINK);
         vm.prank(bob);
         staking.repay(1e18);
         vm.prank(dave);
         staking.repay(1e18);
+        address cell = Pot.cell(staking);
         vm.prank(SINK);
-        token.transfer(address(staking), pot);
+        token.transfer(cell, pot);
         vm.prank(admin);
         staking.unpause();
         assertGt(staking.pendingRewards(bob), DUST, "setup: bob carries a credit");
@@ -314,7 +315,7 @@ contract EmissionDeferredUnderBreachTest is Base {
         vm.prank(keeper);
         staking.pause();
         BlazePhoenixStaking.SolvencyReport memory r = staking.solvency();
-        token.mint(address(staking), r.deficit - DUST);
+        token.mint(Pot.cell(staking), r.deficit - DUST);
         r = staking.solvency();
         assertEq(r.backing + DUST, r.owed, "setup: the pot covers the claims exactly to the dust");
         uint256 pend = staking.pendingRewards(alice);

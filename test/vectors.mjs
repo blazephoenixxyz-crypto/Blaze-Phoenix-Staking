@@ -8,7 +8,7 @@
 //  collision, signature replay) are recorded as inapplicable rather than silently skipped.
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY, MAX_UINT = (1n << 256n) - 1n;
@@ -31,7 +31,7 @@ async function world({ token = 'Token' } = {}) {
   const users = [];
   for (let i = 0; i < 6; i++) users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   const tk = await chain.deploy(art[token], admin);
-  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex]);
+  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, ...users]) {
     await tk.send(admin, 'mint', [u.hex, E18(500_000_000)]);
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
@@ -133,7 +133,7 @@ console.log('\n── V4 :: hiding behind a crowded borrower registry ───�
 {
   const w = await world();
   const { chain, staking, users } = w;
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   for (let i = 1; i <= 4; i++) {
     await staking.send(users[i], 'deposit', [E18(10_000_000), 365]); chain.mine(11);
     const inf = await staking.call('getUserInfo', [users[i].hex]);
@@ -246,7 +246,7 @@ console.log('\n── V9 :: atomic deposit → borrow → withdraw inside one bl
 {
   const w = await world();
   const { chain, staking, users } = w;
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   await staking.send(users[1], 'deposit', [E18(10_000_000), 90]);
   const b = await staking.send(users[1], 'borrow', [E18(1_000_000)]);
   const wd = await staking.send(users[1], 'withdraw', [E18(1)]);

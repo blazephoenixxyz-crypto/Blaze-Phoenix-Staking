@@ -47,6 +47,7 @@ pragma solidity 0.8.28;
 import {Test, StdInvariant} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../src/BlazePhoenixStaking.sol";
 import {Base, MockERC20} from "./BlazePhoenixStaking.t.sol";
+import {Pot} from "./Pot.sol";
 
 contract FullSurfaceHandler is Test {
     BlazePhoenixStaking public staking;
@@ -222,9 +223,10 @@ contract FullSurfaceHandler is Test {
     function donate(uint256 seed, uint256 amt) public {
         amt = bound(amt, 1, 100_000e18);
         address a = _actor(seed);
-        if (token.balanceOf(a) < amt) return;
+        if (token.balanceOf(a) < amt || Pot.live(staking) == 0) return;
+        address cell = Pot.cell(staking);
         vm.prank(a);
-        token.transfer(address(staking), amt);
+        token.transfer(cell, amt);
         totalDonated += amt;
         _hit("donate");
     }
@@ -499,8 +501,8 @@ contract EmergencyExitsHandler is FullSurfaceHandler {
         if (seed % 2 == 0) {
             try staking.declareEmergency() { _hit("declareEmergency"); } catch {}
         } else {
-            uint256 pot = token.balanceOf(address(staking));
-            deal(address(token), address(staking), pot - pot * bound(lossBps, 500, 6000) / 10_000);
+            uint256 pot = Pot.held(staking);
+            Pot.lose(staking, pot * bound(lossBps, 500, 6000) / 10_000);
             vm.prank(_actor(seed));
             try staking.tripBreaker() { _hit("tripBreaker"); } catch {}
         }
@@ -645,7 +647,8 @@ contract FullSurfaceConservationTest is Base {
 
         // An unsolicited transfer in: raises backing without raising owed, and
         // the only legitimate way the identity becomes an inequality.
-        vm.prank(carol); token.transfer(address(staking), 1_000e18);
+        address cell = Pot.cell(staking);
+        vm.prank(carol); token.transfer(cell, 1_000e18);
         donated += 1_000e18;
         _assertIdentity("donation");
 

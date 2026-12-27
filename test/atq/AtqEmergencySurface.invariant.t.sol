@@ -30,6 +30,7 @@ import {StdInvariant, console2} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base, MockERC20} from "../BlazePhoenixStaking.t.sol";
 import {FullSurfaceHandler} from "../InvariantsFullSurface.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmergencyHandler is FullSurfaceHandler {
     uint256 internal constant USERS_SLOT = 36;
@@ -89,13 +90,13 @@ contract AtqEmergencyHandler is FullSurfaceHandler {
 
     function simulateLoss(uint256 amt) public {
         if (lossEvents >= 2) return;
-        uint256 bal = token.balanceOf(address(staking));
+        uint256 bal = Pot.held(staking);
         if (bal < 2) return;
         // three scales: inside the dust, a few tokens, and anything up to the whole balance
         if (amt % 3 == 0) amt = bound(amt, 1, 2e10);
         else if (amt % 3 == 1) amt = bound(amt, 1, bal > 1_000e18 ? 1_000e18 : bal - 1);
         else amt = bound(amt, 1, bal - 1);
-        vm.prank(address(staking)); token.transfer(address(0xDEAD), amt);
+        Pot.lose(staking, amt);
         lost += amt; lossEvents++; _hit("simulateLoss");
     }
     function declareEmergency() public {
@@ -189,7 +190,7 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
 
     function _check() internal {
         handler.observe();
-        uint256 bal  = token.balanceOf(address(staking));
+        uint256 bal  = Pot.held(staking);
         uint256 dist = staking.totalRewardDistributed();
         uint256 paid = staking.totalRewardsPaid();
         uint256 lost = handler.lost();
@@ -269,7 +270,7 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
         assertEq(handler.calls("cancelEmergency"), 1, "a short book does not resume after the exits either");
         assertEq(handler.calls("syncAll"), 1); assertEq(handler.calls("syncEquity"), 1);
         assertEq(handler.haircutExits(), 4, "setup: the pot was short, every exit was cut");
-        assertLe(token.balanceOf(address(staking)), 4, "a short pot is paid out to the last wei but the floors");
+        assertLe(Pot.held(staking), 4, "a short pot is paid out to the last wei but the floors");
         handler.syncAll(); _check();
         assertEq(staking.totalPositiveEquity(), 0, "nothing is left to draw on the pot");
     }

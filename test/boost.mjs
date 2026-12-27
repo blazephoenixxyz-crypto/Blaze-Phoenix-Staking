@@ -24,7 +24,7 @@
 // Every scenario also re-asserts the Master Conservation Identity: the fix must buy fairness
 // without costing a single wei of solvency.
 import { compileAll } from './compile.mjs';
-import { Chain, ok, eq, approx, test, summary, E18 } from './lib.mjs';
+import { Chain, ok, eq, approx, test, summary, E18, UNCAPPED, parkedOf } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n;
@@ -48,7 +48,7 @@ async function setup() {
   const guardian = await chain.fund('guardian', '0x' + '77'.repeat(32));
 
   const token = await chain.deploy(art.Token, admin);
-  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, alice, bob, carol, keeper]) {
     await token.send(admin, 'mint', [u.hex, E18(200_000_000)]);
     await token.send(u, 'approve', [staking.addr.toString(), MAX_UINT]);
@@ -415,9 +415,10 @@ await test('B8 bounded: a flooded locker registry cannot make an ordinary transa
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // B9 — POISONED POSITION. If BZPX were ever a token that refuses to pay a particular address,
-// settling that locker inside someone else's transaction would revert. The self-external
-// lockStep + try/catch must isolate it: the innocent user's transaction survives, the cursor
-// advances so the rotation never stalls, and the rest of the backlog still drains.
+// settling that locker inside someone else's transaction must not stall the sweep. Since E2
+// (stk-1221) the refusal is no longer a revert: the step completes, the position is normalised and
+// its reward waits in custody in its name. The innocent user's transaction survives and the rest
+// of the backlog still drains.
 // ───────────────────────────────────────────────────────────────────────────────────────────
 await test('B9 isolation: a locker the token refuses to pay cannot stall the sweep or grief a user', async () => {
   const chain = await Chain.create();
@@ -459,7 +460,7 @@ contract BlacklistToken {
   const bArt = { abi: out.contracts['B.sol'].BlacklistToken.abi, bytecode: '0x' + out.contracts['B.sol'].BlacklistToken.evm.bytecode.object };
 
   const btoken = await chain.deploy(bArt, admin);
-  const staking = await chain.deploy(art.Staking, admin, [btoken.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [btoken.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, victim, other, carol]) {
     await btoken.send(admin, 'mint', [u.hex, E18(100_000_000)]);
     await btoken.send(u, 'approve', [staking.addr.toString(), MAX_UINT]);
@@ -472,23 +473,28 @@ contract BlacklistToken {
   chain.warp(91n * DAY); chain.mine(11);
   ok((await staking.call('pendingRewards', [victim.hex])) > 0n, 'the victim has rewards that must be paid before re-pricing');
 
-  // the token now refuses to pay the victim — settling them reverts
+  // the token now refuses to pay the victim — settling them parks the payment
+  const due = await staking.call('pendingRewards', [victim.hex]);
   await btoken.send(admin, 'setBlocked', [victim.hex, true]);
 
   const r = await staking.send(carol, 'deposit', [E18(500_000), 90]);
   ok(r.ok, "the innocent user's transaction still succeeds");
-  ok((await staking.call('isTrackedLocker', [victim.hex])) === true, 'the poisoned entry is skipped, not silently dropped');
+  ok((await staking.call('isTrackedLocker', [victim.hex])) === false, 'the poisoned entry is normalised like any other');
+  const parked = await parkedOf(chain, staking, victim.hex);
+  const left = await staking.call('pendingRewards', [victim.hex]);
+  ok(due > 0n && parked > 0n && parked + left >= due, `its reward is parked, not silently dropped (due ${due}, parked ${parked}, pending ${left})`);
   ok((await staking.call('hasStaleBoost', [other.hex])) === false, 'and the sweep still got past it to normalise the healthy locker');
   await mustStaySolvent(staking, 'B9');
 
-  // The skipped entry is not abandoned: the cursor keeps rotating, so once the token relents
-  // ordinary traffic picks the position back up with nobody having to remember it.
+  // What was refused is not abandoned: once the token relents, the victim's own claim collects
+  // the parked reward together with what accrued since.
   await btoken.send(admin, 'setBlocked', [victim.hex, false]);
-  for (let i = 0; i < 3 && (await staking.call('isTrackedLocker', [victim.hex])); i++) {
-    chain.warp(1n * 3600n); chain.mine(11);
-    await staking.send(carol, 'claimRewards', []);
-  }
-  ok((await staking.call('isTrackedLocker', [victim.hex])) === false, 'the un-blocked position is normalised by ordinary flow');
+  const was = BigInt(await btoken.call('balanceOf', [victim.hex]));
+  const more = await staking.call('pendingRewards', [victim.hex]);
+  const c = await staking.send(victim, 'claimRewards', []);
+  ok(c.ok, `the un-blocked victim claims (${c.revert})`);
+  eq(BigInt(await btoken.call('balanceOf', [victim.hex])) - was, parked + more, 'and receives parked + pending, to the wei');
+  eq(await parkedOf(chain, staking, victim.hex), 0n, 'nothing stays parked');
   await mustStaySolvent(staking, 'B9 drained');
 });
 
