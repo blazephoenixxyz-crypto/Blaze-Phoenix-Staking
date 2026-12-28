@@ -55,16 +55,20 @@ pragma solidity 0.8.28;
 // The emission clock starts in the block that creates the contract, and what it releases with the reserve empty is
 // not paid later: pay the first tranche right after step 6, and say where the contract is only then.
 // Nothing in the contract waits for the first tranche: whoever finds it before can already stake in it. A deposit
-// earns nothing there until the reserve is funded, and in a contract left behind it never will; it comes out whole
-// when its lock ends.
+// earns no emission there until the reserve is funded, and in a contract left behind it never will: only its part of
+// the interest, if somebody borrows. Without a debt it comes out whole when its lock ends. What the wallet has no
+// room for is set aside in its name, and claimRewards() pays it once there is room.
 //
 // ONE PROGRAMME. While launched() is empty nothing was paid, and any contract may be left behind. Once it is written
 // and committed, that contract is the programme: neither launched() nor launcher() changes again, whatever a node
 // says. A node with no answer about a contract says the same as one asked about an empty address. The three steps
 // look through every contract launcher() ever created and stop if another one holds a tranche, as far as the node says.
 //
-// IF THE FIRST KEY IS LOST with launched() empty, write another wallet in launcher() and run Deploy with it. With
-// launched() written, ADMIN_ADDRESS signs the tranches, the first one too. It does not see a payment launcher() signed
+// IF THE FIRST KEY IS LOST with launched() empty, run ReadBack with a total of 0. If it ends in NOT CONFIRMED, that
+// contract is whole, and somebody may already have staked in it: keep launcher() as it is and go on from step 3. No
+// step up to 6 needs the first key. If it ends in anything else, or step 4 or 5 fails, leave that contract empty for
+// good, write another wallet in launcher() and run Deploy with it.
+// With launched() written, ADMIN_ADDRESS signs the tranches, the first one too. It does not see a payment launcher() signed
 // before, which may still enter, so it first takes that wallet's role away, and then the payment reverts:
 //   cast send --interactive --rpc-url "$RPC_URL" "$STAKING_ADDRESS" "revokeRole(bytes32,address)" "$(cast keccak ADMIN_ROLE)" <launcher()>
 // Wait a minute, run ReadBack with the total from before the tranche, and only if it passes run FundTranche.
@@ -88,7 +92,9 @@ pragma solidity 0.8.28;
 //                       tranches: wait until none of its transactions is pending
 //   RESERVE_DAYS        FundTranche: days of emission the reserve must cover after a tranche; 90 if not set. Asked of
 //                       the local copy, before anything is signed: the transactions do not carry it. ReadBack
-//                       prints how many days the reserve covers on the network ("Reserve dry at")
+//                       prints how many days the reserve covers on the network ("Reserve dry at"). It counts from
+//                       the last time somebody used the contract, as if the whole time since had been paid: with
+//                       nobody staking it says less than the reserve really covers, never more
 //
 // RUN (any Foundry host). Without --broadcast a step shows what it would sign and sends nothing. Keep --slow: it
 // sends each transaction only once the one before it is in.
