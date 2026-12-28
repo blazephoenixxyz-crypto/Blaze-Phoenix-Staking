@@ -79,13 +79,15 @@ contract ConstantOraclesTest is Base {
     /// The boundary test in BoundaryEquality reads the constant back, so it moves with a mutant;
     /// this one pins the published value and its unit.
     function test_WalletCapIsFifteenMillionTokens() public {
-        vm.prank(alice); staking.deposit(CAP_LITERAL, 90);
-        (uint256 staked, , , , , , , , , , , , , ) = staking.getUserInfo(alice);
-        assertEq(staked, CAP_LITERAL, "a deposit of exactly the published cap settled");
+        vm.prank(alice); staking.deposit(CAP_LITERAL - 1_000e18, 90);
 
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
-        staking.deposit(1, 90);
+        staking.deposit(1_000e18 + 1, 90);
+
+        vm.prank(alice); staking.deposit(1_000e18, 90);
+        (uint256 staked, , , , , , , , , , , , , ) = staking.getUserInfo(alice);
+        assertEq(staked, CAP_LITERAL, "a stake of exactly the published cap settled");
     }
 
     /// Emission budget, as a literal (`fundEmission`: `totalEmissionFunded + amount_ > TOTAL_REWARDS`).

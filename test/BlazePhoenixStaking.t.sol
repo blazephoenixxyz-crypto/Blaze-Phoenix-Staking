@@ -74,14 +74,14 @@ contract UnitTest is Base {
     function test_DepositRequiresValidLock() public {
         vm.startPrank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockTooShort.selector);
-        staking.deposit(100e18, 89);
+        staking.deposit(1_000e18, 89);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockTooLong.selector);
-        staking.deposit(100e18, 2556);
-        vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAmount.selector);
+        staking.deposit(1_000e18, 2556);
+        vm.expectRevert(BlazePhoenixStaking.Staking__BelowMinimum.selector);   // zero is below the minimum
         staking.deposit(0, 90);
-        staking.deposit(100e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.stopPrank();
-        assertEq(staking.totalStaked(), 100e18);
+        assertEq(staking.totalStaked(), 1_000e18);
     }
 
     function test_MandatoryLockBlocksWithdraw() public {
@@ -96,14 +96,14 @@ contract UnitTest is Base {
     }
 
     function test_WithdrawRequiresRepayAll() public {
-        vm.prank(alice); staking.deposit(1000e18, 90);
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 2);
-        vm.prank(alice); staking.borrow(400e18);
+        vm.prank(alice); staking.borrow(4_000e18);
         vm.warp(block.timestamp + 91 days); vm.roll(block.number + 11);
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__HasDebt.selector);
         staking.withdraw(100e18);
-        vm.prank(alice); staking.repay(1000e18);          // clears the ~400 debt
+        vm.prank(alice); staking.repay(10_000e18);        // clears the ~4_000 debt
         assertEq(staking.totalDebt(), 0);
         vm.roll(30);                                       // absolute: past repay's depositBlock(≤14) + MIN_DEPOSIT_BLOCKS(10)
         (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(alice);
@@ -112,32 +112,32 @@ contract UnitTest is Base {
     }
 
     function test_BorrowLTV() public {
-        vm.prank(alice); staking.deposit(1000e18, 365);
+        vm.prank(alice); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        staking.borrow(501e18);
-        vm.prank(alice); staking.borrow(500e18);
-        assertEq(staking.totalDebt(), 500e18);
+        staking.borrow(5_010e18);
+        vm.prank(alice); staking.borrow(5_000e18);
+        assertEq(staking.totalDebt(), 5_000e18);
         assertTrue(staking.isTrackedBorrower(alice));
     }
 
     function test_TopUpExtendsOnly() public {
-        vm.prank(alice); staking.deposit(100e18, 400);
+        vm.prank(alice); staking.deposit(1_000e18, 400);
         (, uint256 unlock1,,) = staking.lockInfoOf(alice);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.deposit(100e18, 90);      // shorter -> keep
+        vm.prank(alice); staking.deposit(1_000e18, 90);    // shorter -> keep
         (uint256 d2, uint256 unlock2,,) = staking.lockInfoOf(alice);
         assertEq(unlock2, unlock1); assertEq(d2, 400);
-        vm.prank(alice); staking.deposit(100e18, 800);     // longer -> extend
+        vm.prank(alice); staking.deposit(1_000e18, 800);   // longer -> extend
         (uint256 d3, uint256 unlock3,,) = staking.lockInfoOf(alice);
         assertGt(unlock3, unlock1); assertEq(d3, 800);
     }
 
     function test_LiquidationClearsAndConserves() public {
-        vm.prank(bob); staking.deposit(1000e18, 365);
+        vm.prank(bob); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
-        vm.prank(bob); staking.borrow(500e18);
+        vm.prank(bob); staking.borrow(5_000e18);
         vm.warp(block.timestamp + 80 * 365 days); vm.roll(block.number + 2);
         vm.prank(keeper); staking.liquidate(bob);
         (, uint256 debt,,,,,,,,,,,,) = staking.getUserInfo(bob);
@@ -149,9 +149,9 @@ contract UnitTest is Base {
     }
 
     function test_AutonomousMaintenance() public {
-        vm.prank(bob); staking.deposit(1000e18, 365);
+        vm.prank(bob); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
-        vm.prank(bob); staking.borrow(500e18);
+        vm.prank(bob); staking.borrow(5_000e18);
         vm.warp(block.timestamp + 80 * 365 days); vm.roll(block.number + 2);
         assertTrue(staking.isTrackedBorrower(bob));
         vm.prank(carol); staking.claimRewards();           // carol's unrelated tx sweeps bob
@@ -331,21 +331,109 @@ contract UnitTest is Base {
 
     function test_Emergency() public {
         vm.prank(admin); staking.grantRole(keccak256("GUARDIAN_ROLE"), keeper);
-        vm.prank(alice); staking.deposit(1000e18, 365);
+        vm.prank(alice); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
-        vm.prank(alice); staking.borrow(300e18);
+        vm.prank(alice); staking.borrow(3_000e18);
         vm.prank(keeper); staking.declareEmergency();
         assertTrue(staking.emergencyMode());
         uint256 before = token.balanceOf(alice);
         vm.prank(alice); staking.emergencyWithdraw();
-        assertEq(token.balanceOf(alice) - before, 700e18);  // net equity = staked - debt
+        assertEq(token.balanceOf(alice) - before, 7_000e18);  // net equity = staked - debt
     }
 }
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 //  INVARIANT SUITE — the heart of the integrity guarantee under random action sequences.
 // ───────────────────────────────────────────────────────────────────────────────────────────
-contract Handler is Test {
+/// The book under the minimum emission weight, 0 < weight < 1_000e18. No deposit lands there any more, so it
+/// is reached the way a real book reaches it: everybody leaves and one wallet keeps a remainder. The weight
+/// is the TOTAL, so the exit is collective. A window is counted when a settled call moves the reward clock
+/// over a book that stood in that regime with emission left. Counted, not asserted: a failed assertion
+/// inside a handler is a discarded call. The campaigns assert the count.
+abstract contract DustSeasons is Test {
+    uint256 public dustWindows;
+    uint256 public dustSeasons;
+    /// Of `dustWindows`, the ones opened by a collective exit of the walk itself, from a book at or over the
+    /// minimum. A handler whose campaign asks for one sets `walks` once its opening is over. No door sets it:
+    /// the fuzzer would call that door too, in every campaign that drives the handler.
+    uint256 public seasonWindows;
+    bool internal walks;
+    bool private bySeason;
+    bool private wasDust;
+    uint256 private clockThen;
+
+    function _book() internal view virtual returns (BlazePhoenixStaking s, address[] memory who);
+    /// Moves the clock to `ts` and at least eleven blocks on; false when the campaign has no clock left.
+    function _goTo(uint256 ts) internal virtual returns (bool);
+
+    /// After every call that settled: did it close a window that was open in dust, and is one open now?
+    function _noteDust() internal {
+        (BlazePhoenixStaking s, ) = _book();
+        uint256 clock = s.lastRewardTime();
+        if (wasDust && clock > clockThen) { ++dustWindows; if (bySeason) ++seasonWindows; }
+        uint256 w = s.totalBoostedEffective();
+        if (w == 0 || w >= 1_000e18) bySeason = false;
+        wasDust = w != 0 && w < 1_000e18 && s.rewardReserve() != 0 && !s.emergencyMode();
+        clockThen = clock;
+    }
+    function _stakeDebtUnlock(BlazePhoenixStaking s, address a) private view returns (uint256 st, uint256 debt, uint256 un) {
+        (st, debt,,,,,,,,, un,,,) = s.getUserInfo(a);
+    }
+    /// The walk still owes the season its campaign asks for.
+    function _short() internal view returns (bool) { return walks && seasonWindows == 0; }
+    /// Only when the last lock ends within 120 days: a longer wait would eat the clock the deposits need.
+    function leaveDust(uint256 seed) public {
+        if (seed % 2 == 0) return;
+        (BlazePhoenixStaking s, address[] memory who) = _book();
+        if (s.paused() || s.emergencyMode()) return;
+        address keeps = who[(seed >> 8) % who.length];
+        (uint256 st, uint256 debt, uint256 un) = _stakeDebtUnlock(s, keeps);
+        // Only a book at or over the minimum opens a season of the walk: under it, somebody joins first.
+        bool joins = st == 0 || (_short() && s.totalStaked() < 1_000e18);
+        uint256 last = vm.getBlockTimestamp();
+        uint256 limit = last + 120 days;
+        if (joins) last += 90 days;
+        for (uint256 i; i < who.length; ++i) {
+            (,, un) = _stakeDebtUnlock(s, who[i]);
+            if (un > last) last = un;
+        }
+        if (last > limit) return;
+        if (joins) {
+            vm.prank(keeps);
+            try s.deposit(1_000e18, 90) { _noteDust(); } catch { return; }
+        }
+        if (!_goTo(last + 1)) return;
+        for (uint256 i; i < who.length; ++i) {
+            (, debt,) = _stakeDebtUnlock(s, who[i]);
+            if (debt == 0) continue;
+            vm.prank(who[i]);
+            try s.repay(type(uint256).max) { _noteDust(); } catch {}
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        bool whole = walks && s.totalBoostedEffective() >= 1_000e18;
+        uint256 r = seed >> 16;
+        uint256 keep = r % 4 == 0 ? 1 : r % 4 == 1 ? 1 + (r >> 8) % 1e10 : r % 4 == 2 ? 1 + (r >> 8) % 500e18 : 999e18;
+        for (uint256 i; i < who.length; ++i) {
+            (st,,) = _stakeDebtUnlock(s, who[i]);
+            uint256 left = who[i] == keeps ? keep : 0;
+            if (st <= left) continue;
+            vm.prank(who[i]);
+            try s.withdraw(st - left) { _noteDust(); } catch {}
+        }
+        if (!wasDust) return;                        // a booked loss held a door, or the reserve is spent
+        ++dustSeasons;
+        if (whole) bySeason = true;
+        for (uint256 i; i < 2 + (r >> 4) % 5; ++i) {
+            if (!_goTo(vm.getBlockTimestamp() + 1 hours + (r >> (16 + 8 * i)) % 3 days)) return;
+            vm.prank(keeps);
+            if ((r >> (i + 8)) % 2 == 0) { try s.claimRewards() { _noteDust(); } catch {} }
+            else { try s.lock(90) { _noteDust(); } catch {} }
+        }
+        _goTo(vm.getBlockTimestamp() + 1 days);      // the next call that settles closes a window in dust
+    }
+}
+
+contract Handler is DustSeasons {
     BlazePhoenixStaking public staking;
     MockERC20 public token;
     address[] public actors;
@@ -354,39 +442,71 @@ contract Handler is Test {
         staking = s; token = t; actors = a;
     }
     function _actor(uint256 seed) internal view returns (address) { return actors[seed % actors.length]; }
+    function _book() internal view override returns (BlazePhoenixStaking, address[] memory) { return (staking, actors); }
+    function _goTo(uint256 ts) internal override returns (bool) {
+        vm.warp(ts); vm.roll(vm.getBlockNumber() + 30);
+        return true;
+    }
+
+    /// An amount under the minimum is refused, and for that reason (a pause and an emergency answer
+    /// first). Counted, not asserted: a failed assertion inside a handler is a discarded call. The
+    /// campaigns assert the count is zero.
+    uint256 public minimumMissed;
+    uint256 internal constant MIN_AMOUNT = 1_000e18;
+    function _refusesLess(address a, uint256 amt) internal {
+        if (staking.paused() || staking.emergencyMode()) return;
+        uint256 less = amt % MIN_AMOUNT;
+        vm.prank(a);
+        try staking.deposit(less, 90) { minimumMissed++; } catch (bytes memory why) { _isTheMinimum(why, true); }
+        vm.prank(a);
+        try staking.borrow(less) { minimumMissed++; } catch (bytes memory why) { _isTheMinimum(why, true); }
+    }
+    function _isTheMinimum(bytes memory why, bool expected) internal {
+        if ((bytes4(why) == BlazePhoenixStaking.Staking__BelowMinimum.selector) != expected) minimumMissed++;
+    }
 
     function deposit(uint256 seed, uint256 amt, uint256 lockDays) public {
         address a = _actor(seed);
-        amt = bound(amt, 1e18, 5_000_000e18);
-        lockDays = bound(lockDays, 90, 2555);
-        vm.prank(a); try staking.deposit(amt, lockDays) {} catch {}
+        _refusesLess(a, amt);
+        amt = bound(amt, MIN_AMOUNT, 5_000_000e18);
+        // What is still grantable counts down to the end of the emission. One in eight asks past it.
+        (,,,,,,,,,,,,, uint256 most) = staking.getUserInfo(a);
+        lockDays = bound(lockDays, 90, (seed >> 8) % 8 == 7 || most < 90 ? 2555 : most);
+        vm.prank(a); try staking.deposit(amt, lockDays) { _noteDust(); } catch (bytes memory why) { _isTheMinimum(why, false); }
     }
     function borrow(uint256 seed, uint256 amt) public {
         address a = _actor(seed);
-        amt = bound(amt, 1e18, 3_000_000e18);
-        vm.prank(a); try staking.borrow(amt) {} catch {}
+        // Every other loan fits the position; the rest ask for anything, so the limits keep refusing.
+        uint256 most = staking.maxBorrowOf(a);
+        amt = bound(amt, MIN_AMOUNT, (seed >> 8) % 2 == 0 && most >= MIN_AMOUNT ? most : 3_000_000e18);
+        vm.prank(a); try staking.borrow(amt) { _noteDust(); } catch (bytes memory why) { _isTheMinimum(why, false); }
     }
     function repay(uint256 seed, uint256 amt) public {
         address a = _actor(seed);
         amt = bound(amt, 1e18, 5_000_000e18);
-        vm.prank(a); try staking.repay(amt) {} catch {}
+        vm.prank(a); try staking.repay(amt) { _noteDust(); } catch {}
     }
     function withdraw(uint256 seed, uint256 amt) public {
         address a = _actor(seed);
         amt = bound(amt, 1e18, 5_000_000e18);
-        vm.prank(a); try staking.withdraw(amt) {} catch {}
+        // One in eight leaves a single token behind: deposits no longer reach that size by themselves.
+        if ((seed >> 8) % 8 == 7) {
+            (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(a);
+            if (st > 1e18) amt = st - 1e18;
+        }
+        vm.prank(a); try staking.withdraw(amt) { _noteDust(); } catch {}
     }
-    function claim(uint256 seed) public { address a = _actor(seed); vm.prank(a); try staking.claimRewards() {} catch {} }
+    function claim(uint256 seed) public { address a = _actor(seed); vm.prank(a); try staking.claimRewards() { _noteDust(); } catch {} }
     function liquidate(uint256 seed, uint256 tseed) public {
-        vm.prank(_actor(seed)); try staking.liquidate(_actor(tseed)) {} catch {}
+        vm.prank(_actor(seed)); try staking.liquidate(_actor(tseed)) { _noteDust(); } catch {}
     }
     function relock(uint256 seed, uint256 lockDays) public {
         address a = _actor(seed);
         lockDays = bound(lockDays, 90, 2555);
-        vm.prank(a); try staking.lock(lockDays) {} catch {}
+        vm.prank(a); try staking.lock(lockDays) { _noteDust(); } catch {}
     }
     function poke(uint256 seed, uint256 tseed) public {
-        vm.prank(_actor(seed)); try staking.pokeExpiredLock(_actor(tseed)) {} catch {}
+        vm.prank(_actor(seed)); try staking.pokeExpiredLock(_actor(tseed)) { _noteDust(); } catch {}
     }
     function passTime(uint256 s) public {
         s = bound(s, 1 hours, 60 days);
@@ -402,6 +522,7 @@ contract Handler is Test {
 
 contract InvariantTest is StdInvariant, Base {
     Handler handler;
+    uint256 internal opening;       // windows in dust the opening counted; the one it left open closes in the walk and counts too
 
     function setUp() public override {
         super.setUp();
@@ -409,8 +530,16 @@ contract InvariantTest is StdInvariant, Base {
         address[] memory actors = new address[](4);
         actors[0] = alice; actors[1] = bob; actors[2] = carol; actors[3] = keeper;
         handler = new Handler(staking, token, actors);
+        handler.leaveDust(1);
+        opening = handler.dustWindows();
+        assertEq(handler.dustSeasons(), 1, "setup: the walk opens under the minimum emission weight");
         // let the handler act as each actor (they already approved staking; approve handler-routed prank txs)
         targetContract(address(handler));
+    }
+
+    function afterInvariant() public view {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
+        assertGt(handler.dustWindows(), opening, "vacuous run: no window settled under the minimum emission weight");
     }
 
     /// Storage slot of the private `_users` mapping (`forge inspect BlazePhoenixStaking
@@ -543,7 +672,7 @@ contract StressTest is Base {
         // A plain deposit by alice consumes bounded gas — the harness enforces no explicit
         // ceiling but we verify budget cap and solvency hold.
         uint256 gasBefore = gasleft();
-        vm.prank(alice); staking.deposit(100e18, 90);
+        vm.prank(alice); staking.deposit(1_000e18, 90);
         uint256 gasUsed = gasBefore - gasleft();
 
         // 3M gas is a very conservative ceiling for a single deposit + 10-wide sweep.
@@ -571,7 +700,7 @@ contract StressTest is Base {
         assertLe(budget, 10, "budget must never exceed MAINT_MAX_SCAN");
 
         // Trigger a sweep and confirm solvency is preserved.
-        vm.prank(alice); staking.deposit(100e18, 90);
+        vm.prank(alice); staking.deposit(1_000e18, 90);
         assertTrue(staking.isSolvent());
         assertEq(staking.auditInvariants() & 1, 0, "conservation bit set after time-gap sweep");
     }
@@ -786,7 +915,7 @@ contract BlacklistToken {
     }
 }
 
-/// @dev Malicious ERC-20: calls staking.borrow(1) inside transferFrom to test reentrancy.
+/// @dev Malicious ERC-20: calls staking.borrow(1_000e18) inside transferFrom to test reentrancy.
 contract MaliciousToken {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -813,7 +942,7 @@ contract MaliciousToken {
         // Attempt reentrant borrow — must be blocked by nonReentrant.
         if (stakingTarget != address(0) && !_attacking) {
             _attacking = true;
-            try BlazePhoenixStaking(stakingTarget).borrow(1) {} catch {}
+            try BlazePhoenixStaking(stakingTarget).borrow(1_000e18) {} catch {}
             _attacking = false;
         }
         return true;

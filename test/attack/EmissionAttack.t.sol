@@ -211,16 +211,20 @@ contract EmissionAttackTest is Base {
             "ATK-ACCT: the empty window did not stay in the reserve");
     }
 
-    /// 1 wei staked alone for 30 days (first depositor with dust): throttled to dust; then a real
-    /// staker joins and earns at the full rate. No share price to inflate.
+    /// 1 wei staked alone for 30 days (what the first depositor's exit leaves, the reserve still
+    /// empty): throttled to dust; then a real staker joins and earns at the full rate. No share price to inflate.
     function test_ATK_ACCT_oneWeiAloneEarnsDust() public {
+        vm.prank(alice); staking.deposit(1_000e18, 90);
+        uint256 d0 = t0 + 90 days;
+        _go(d0);
+        vm.startPrank(alice); staking.withdraw(1_000e18 - 1); staking.lock(90); vm.stopPrank();
+        assertEq(staking.totalBoostedEffective(), 1, "setup: one wei is the whole weight");
         _fund(CAP);
-        vm.prank(alice); staking.deposit(1, 90);
-        _go(t0 + 30 days);
+        _go(d0 + 30 days);
         uint256 dust = staking.pendingRewards(alice);
-        assertLe(dust, _curve(t0 + 30 days) / 1_000e18 + 1, "ATK-ACCT: one wei earned above the throttle");
+        assertLe(dust, (_curve(d0 + 30 days) - _curve(d0)) / 1_000e18 + 1, "ATK-ACCT: one wei earned above the throttle");
         vm.prank(bob); staking.deposit(1_000_000e18, 90);
-        uint256 s = t0 + 30 days; // via_ir caches block.timestamp: the clock is carried
+        uint256 s = d0 + 30 days; // via_ir caches block.timestamp: the clock is carried
         _go(s + 1 days);
         uint256 want = _curve(s + 1 days) - _curve(s);
         assertApproxEqRel(staking.pendingRewards(bob), want, 1e12, "ATK-ACCT: the real staker is diluted by dust");

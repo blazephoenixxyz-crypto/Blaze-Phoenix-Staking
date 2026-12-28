@@ -186,13 +186,13 @@ async function fuzzCampaign(seed, steps, { capScale = 1n, timeScale = 1n } = {})
 
       if (act === 'deposit') {
         const maxDep = BigInt(info[12]);                     // remainingCap
-        if (maxDep > E18(10)) {
-          const amt = between(r, E18(1), (maxDep > E18(20_000_000) ? E18(20_000_000) : maxDep)) * capScale;
+        if (maxDep > E18(1_000)) {
+          const amt = between(r, E18(1_000), (maxDep > E18(20_000_000) ? E18(20_000_000) : maxDep)) * capScale;
           const d = maxDays >= 90n ? between(r, 90n, maxDays > 2555n ? 2556n : maxDays + 1n) : 0n;
           if (d >= 90n && amt > 0n) res = await staking.send(u, 'deposit', [amt, d]);
         }
       } else if (act === 'borrow') {
-        if (maxBorrow > E18(1)) res = await staking.send(u, 'borrow', [between(r, E18(1), maxBorrow)]);
+        if (maxBorrow > E18(1_000)) res = await staking.send(u, 'borrow', [between(r, E18(1_000), maxBorrow)]);
       } else if (act === 'repay') {
         if (debt > 0n) res = await staking.send(u, 'repay', [between(r, 1n, debt + 1n)]);
       } else if (act === 'withdraw') {
@@ -212,6 +212,8 @@ async function fuzzCampaign(seed, steps, { capScale = 1n, timeScale = 1n } = {})
       }
     } catch (e) { res = { ok: false, revert: 'harness:' + e.message.slice(0, 40) }; }
 
+    // Every amount drawn above is at or over the minimum: a refusal for size is a step that never ran.
+    if (res.revert === 'Staking__BelowMinimum') check(false, 'WALK: no step is refused for its size', `${act} at step ${s}`);
     if (res.ok) stat.txOk++; else { stat.txRevert++; bump(stat.reverts, res.revert || 'unknown'); }
 
     const p = await probe(w);
@@ -392,7 +394,14 @@ async function MR_boost() {
   const seeder = users[0], honest = users[1];
 
   // seeder arms a maximal lock with dust, then waits until only ~91 days remain on it
-  await staking.send(seeder, 'deposit', [1n, 2555]);
+  // A dust seed: the minimum goes in, all but 1 wei comes out once the
+  // lock lapsed, and `lock` arms the longest commitment on what is left.
+  const seedIn = await staking.send(seeder, 'deposit', [E18(1_000), 90]);
+  chain.warp(91n * DAY); chain.mine(11);
+  const seedOut = await staking.send(seeder, 'withdraw', [E18(1_000) - 1n]);
+  const seedLock = await staking.send(seeder, 'lock', [2555n]);
+  check(seedIn.ok && seedOut.ok && seedLock.ok && BigInt((await staking.call('getUserInfo', [seeder.hex]))[0]) === 1n,
+        'MR-BOOST: setup, a 1-wei stake holds a maximal lock', `${seedIn.revert} / ${seedOut.revert} / ${seedLock.revert}`);
   const su = await staking.call('getUserInfo', [seeder.hex]);
   const seedUnlock = BigInt(su[10]);
 
@@ -914,7 +923,7 @@ async function mockScenarios() {
           `got ${over.revert}`);
     check(cap === E18(500_000), 'MOCK: first borrow cap is 50% of effective stake', `cap=${fmt(cap)}`);
     const zero = await staking.send(users[1], 'borrow', [0n]);
-    check(!zero.ok && zero.revert === 'Staking__ZeroAmount', 'MOCK: zero borrow reverts', `got ${zero.revert}`);
+    check(!zero.ok && zero.revert === 'Staking__BelowMinimum', 'MOCK: zero borrow is below the minimum', `got ${zero.revert}`);
     const okBorrow = await staking.send(users[1], 'borrow', [cap]);
     check(okBorrow.ok, 'MOCK: borrowing exactly at the cap succeeds', `got ${okBorrow.revert}`);
     const wd = await staking.send(users[1], 'withdraw', [E18(1)]);
@@ -929,13 +938,16 @@ async function mockScenarios() {
   {
     const w = await world();
     const { staking, users } = w;
-    const ok1 = await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
+    const walletCap = BigInt(await staking.call('MAX_STAKE_PER_WALLET'));
+    const near = await staking.send(users[0], 'deposit', [walletCap - E18(1_000), 365]);
+    check(near.ok, 'MOCK: setup, one minimum deposit short of the wallet cap', `got ${near.revert}`);
+    const over = await staking.send(users[0], 'deposit', [E18(1_000) + 1n, 365]);
+    check(!over.ok && over.revert === 'Staking__CapExceeded', 'MOCK: exceeding the wallet cap by one wei reverts',
+          `got ${over.revert}`);
+    const ok1 = await staking.send(users[0], 'deposit', [E18(1_000), 365]);
     check(ok1.ok, 'MOCK: deposit up to MAX_STAKE_PER_WALLET succeeds', `got ${ok1.revert}`);
     check(BigInt((await staking.call('getUserInfo', [users[0].hex]))[12]) === 0n,
           'MOCK: remaining capacity reads zero at the cap');
-    const over = await staking.send(users[0], 'deposit', [E18(1), 365]);
-    check(!over.ok && over.revert === 'Staking__CapExceeded', 'MOCK: exceeding the wallet cap reverts',
-          `got ${over.revert}`);
   }
 
   console.log('\n── MOCK :: registry bookkeeping (borrowers / lockers) ──────────────────────');
@@ -1329,9 +1341,9 @@ async function mockScenarios() {
     const w = await world();
     const { staking, users } = w;
     const cases = [
-      ['deposit', [0n, 90], 'Staking__ZeroAmount'],
+      ['deposit', [0n, 90], 'Staking__BelowMinimum'],
       ['withdraw', [0n], 'Staking__ZeroAmount'],
-      ['borrow', [0n], 'Staking__ZeroAmount'],
+      ['borrow', [0n], 'Staking__BelowMinimum'],
       ['repay', [0n], 'Staking__ZeroAmount'],
     ];
     let allOk = true;
@@ -1339,7 +1351,7 @@ async function mockScenarios() {
       const r = await staking.send(users[0], fn, args);
       if (r.ok || r.revert !== want) { allOk = false; console.log(`     ${fn} → ${r.revert} (want ${want})`); }
     }
-    check(allOk, 'MOCK: every zero-amount entry point reverts with ZeroAmount');
+    check(allOk, 'MOCK: every zero-amount entry point reverts: BelowMinimum in deposit and borrow, ZeroAmount in the others');
     const noStake = await staking.send(users[0], 'withdraw', [E18(1)]);
     check(!noStake.ok, 'MOCK: withdrawing from an empty position reverts', `got ok=${noStake.ok}`);
     const claimEmpty = await staking.send(users[0], 'claimRewards', []);

@@ -116,10 +116,13 @@ contract BzpxLiveTokenForkTest is LiveCreator {
         assertGe(Pot.live(s), EMISSION / cap, "the emission spans the cells it needs");
         _assertCells();
 
-        _stake(alice, stakeCap, 90);
+        // one minimum deposit short of the stake cap: a wei past the cap is refused, the cap lands
+        _stake(alice, stakeCap - 1_000e18, 90);
+        vm.prank(creator); T.transfer(alice, 1_000e18 + 1);
+        vm.prank(alice); vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector); s.deposit(1_000e18 + 1, 90);
+        vm.prank(alice); s.deposit(1_000e18, 90);
+        vm.roll(vm.getBlockNumber() + 20);
         _assertCells();
-        vm.prank(creator); T.transfer(alice, 1);
-        vm.prank(alice); vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector); s.deposit(1, 90);
         _setWallet(alice, 0);
 
         vm.warp(vm.getBlockTimestamp() + 91 days);

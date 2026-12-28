@@ -10,9 +10,10 @@ import {Pot} from "../Pot.sol";
 /// EC-7 says the quotes never exceed what the contract holds outside stake and reserve, and the
 /// campaign reports the largest distance between the two: 1,681,405.17 BZPX (on the 90M schedule,
 /// tree 541b97b) at (k, j, i) = (1, 13, 161), the forced close of sequence 13 of batch 1. The walk
-/// draws its stakes up to the wallet cap, so with the cap at 15M (30M in the campaign) the same
-/// coordinates are another book, with a larger gap: GAP below, the figure 0d3e121 gives to the wei
-/// with that one constant changed, so it is the cap that moved it and not where the tokens sit.
+/// draws its stakes from the deposit minimum up to the wallet cap, so with the minimum at 1,000
+/// BZPX and the cap at 15M (30M in the campaign) those coordinates are another book. The case
+/// replayed here is (0, 1, 161): of the 96 sequences k = 0..3, j = 0..23, the largest gap that
+/// meets every condition asserted below. The coordinates in the test's name are historical.
 /// A number that large must be accounted for, to the wei, before it is called anything: the asserts
 /// below relate the measured quantities to each other, not to a replayed literal.
 ///
@@ -24,7 +25,7 @@ import {Pot} from "../Pot.sol";
 /// and the part the lapsed boost never earned moves back to `rewardReserve`, where the treasury
 /// sweep takes it. What is left afterwards is below CONSERVATION_DUST, not decomposed further here.
 contract EmissionCurveGapTest is EmissionCurveWalkTest {
-    uint256 internal constant GAP     = 3532120019960998723622856;    // (1,13,161), 135M schedule, 15M wallet cap
+    uint256 internal constant GAP     = 3495265860913989123775536;    // (0,1,161), 135M schedule, 15M wallet cap, 1,000 BZPX minimum
     uint256 internal constant DUST    = 1e10;                         // CONSERVATION_DUST
 
     function _gap() internal view returns (uint256 gap) {
@@ -34,10 +35,10 @@ contract EmissionCurveGapTest is EmissionCurveWalkTest {
     }
 
     function test_ECG_gap_1_13_161_isTheStaleBoostOfOneLapsedLock_returnedToRewardReserveOnTouch() public {
-        _sequence(1, 13, 160);
+        _sequence(0, 1, 160);
 
         // The replay lands on the campaign's coordinates, and the close has swept the reserve.
-        assertEq(worstGapJ, 13, "sequence");
+        assertEq(worstGapJ, 1, "sequence");
         assertEq(worstGapI, 161, "action");
         assertEq(worstGap, GAP, "not the gap of these coordinates");
         assertEq(s.rewardReserve(), 0, "the close left a reserve");

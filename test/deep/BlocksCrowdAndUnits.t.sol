@@ -38,6 +38,17 @@ contract BlocksCrowdAndUnitsTest is Test {
         t.transfer(who, a);
         vm.startPrank(who); t.approve(address(s), type(uint256).max); s.deposit(a, d); vm.stopPrank();
     }
+    /// `who` enters with the smallest deposit, waits its lock out and leaves all but `keep` wei; what it
+    /// earned and took out goes to the admin, so its wallet opens the scenario empty.
+    function _leave(address who, uint256 keep) internal {
+        _stake(who, 1_000e18, 90);
+        _on(90 days, 1_000);
+        vm.prank(who); s.withdraw(1_000e18 - keep);
+        uint256 out = t.balanceOf(who);
+        vm.prank(who); t.transfer(ADMIN, out);
+        assertEq(s.totalStaked(), keep, "setup: only the remainder is inside");
+        assertEq(t.balanceOf(who), 0, "setup: the wallet is empty");
+    }
     function _claim(address who) internal returns (uint256 got) {
         uint256 had = t.balanceOf(who);
         vm.prank(who); s.claimRewards();
@@ -85,7 +96,7 @@ contract BlocksCrowdAndUnitsTest is Test {
     /// and what it forfeited stays inside, so an overpayment would not trip the guard of the contract.
     /// the order pays nobody, and an entry split in two earns what a whole one earns.
     function testFuzz_InOneBlock_TheOrderAndTheSplitOfEntriesPayNothing(uint256 a, uint256 cut, uint32 dt) public {
-        a = bound(a, 2_000e18, 15_000_000e18); cut = bound(cut, 1, a - 1); dt = uint32(bound(dt, 1, 90 days));
+        a = bound(a, 2_000e18, 15_000_000e18); cut = bound(cut, 1_000e18, a - 1_000e18); dt = uint32(bound(dt, 1, 90 days));
         _stake(D, 15_000_000e18, 90);
         _on(90 days, 90 days * 5);
         vm.startPrank(ADMIN); s.grantRole(keccak256("GUARDIAN_ROLE"), ADMIN); s.declareEmergency(); vm.stopPrank();
@@ -153,15 +164,19 @@ contract BlocksCrowdAndUnitsTest is Test {
     function _w(uint256 i) internal pure returns (address) { return address(uint160(0x100000 + i)); }
 
     // ── one unit beside the cap ─────────────────────────────────────────────────────────────────
-    /// One wei beside fifteen million: it enters, it owes nothing, it leaves as one wei, and the
-    /// stake at the cap is refused one more.
+    /// One wei beside fifteen million: it is what an exit left, it locks again, it owes nothing, it leaves
+    /// as one wei. The last deposit under the cap is refused with one wei more and lands without it.
     function test_OneWeiBesideTheWalletCap_BothLeaveWhole() public {
-        _stake(A, 15_000_000e18, 90); _stake(B, 1, 90);
-        t.transfer(A, 1);
+        _leave(B, 1);
+        _stake(A, 14_999_000e18, 90);
+        vm.prank(B); s.lock(90);
+        t.transfer(A, 1_000e18 + 1);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
-        vm.prank(A); s.deposit(1, 90);
+        vm.prank(A); s.deposit(1_000e18 + 1, 90);
+        vm.prank(A); s.deposit(1_000e18, 90);
+        assertEq(s.totalStaked(), 15_000_000e18 + 1, "the cap is reached to the wei, beside one wei");
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        vm.prank(B); s.borrow(1);
+        vm.prank(B); s.borrow(1_000e18);
         _on(90 days - 1, 1_000);
         vm.expectRevert(BlazePhoenixStaking.Staking__StillLocked.selector);
         vm.prank(B); s.withdraw(1);
@@ -178,24 +193,35 @@ contract BlocksCrowdAndUnitsTest is Test {
         assertEq(t.balanceOf(B), 1, "one wei back"); assertEq(t.balanceOf(A), 15_000_000e18 + 1 + got, "fifteen million back");
         assertEq(s.totalStaked(), 0, "nobody is left inside");
     }
-    /// The smallest loan there is, one wei, on the two wei of stake that allow it: a second wei is refused,
-    /// the interest of ninety days rounds to nothing, and the position is repaid and leaves.
+    /// The name is from when a loan could be one wei on two wei of stake. The smallest loan is 1,000 tokens
+    /// now, on the 2,000 that allow it: one wei more is refused, and so is the same loan on one wei less of
+    /// stake. Two wei of stake with a debt cannot be reached: a loan needs 2,000 of stake, a stake does not
+    /// leave while it owes, and the interest of a debt repaid down to a wei takes nothing from it. The
+    /// smallest DEBT is still one wei, what a repayment leaves: the interest of ninety days on it rounds to
+    /// nothing, and the position is repaid and leaves.
     function test_TheSmallestLoan_IsOneWeiOnTwoWeiOfStake() public {
-        _stake(A, 15_000_000e18, 90); _stake(B, 2, 90);
-        _stake(C, 1, 90);
+        _leave(D, 1);
+        _stake(A, 15_000_000e18, 90); _stake(B, 2_000e18, 90);
+        _stake(C, 2_000e18 - 1, 90);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        vm.prank(B); s.borrow(2);
-        vm.prank(B); (bool lent, ) = address(s).call(abi.encodeCall(BlazePhoenixStaking.borrow, (1)));
-        assertTrue(lent, "one wei is lent");
+        vm.prank(C); s.borrow(1_000e18);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        vm.prank(B); s.borrow(1);
+        vm.prank(B); s.borrow(1_000e18 + 1);
+        vm.expectRevert(BlazePhoenixStaking.Staking__BelowMinimum.selector);
+        vm.prank(B); s.borrow(1_000e18 - 1);
+        vm.prank(B); (bool lent, ) = address(s).call(abi.encodeCall(BlazePhoenixStaking.borrow, (1_000e18)));
+        assertTrue(lent, "the smallest loan is lent");
+        vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
+        vm.prank(B); s.borrow(1_000e18);
+        vm.prank(B); s.repay(1_000e18 - 1);
+        assertEq(s.totalDebt(), 1, "setup: one wei is owed");
         _on(90 days, 1_000);
         vm.prank(B); t.approve(address(s), type(uint256).max);
         vm.prank(B); s.repay(type(uint256).max);
         vm.roll(vm.getBlockNumber() + 11);
         (uint256 st, uint256 debt,,,,,,,,,,,,) = s.getUserInfo(B);
-        assertEq(debt, 0, "repaid"); assertEq(st, 2, "ninety days of interest on one wei round to nothing");
-        vm.prank(B); s.withdraw(2);
+        assertEq(debt, 0, "repaid"); assertEq(st, 2_000e18, "ninety days of interest on one wei round to nothing");
+        vm.prank(B); s.withdraw(2_000e18);
         assertEq(Pot.book(s), s.backing(), "the cells are the backing");
     }
 }

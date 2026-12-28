@@ -28,7 +28,7 @@ contract CommitmentPricingTest is Base {
         assertEq(bpsB, staking.boostByDays(rem), "a fresh lock is paid its own term");
         assertGt(bpsA, bpsB, "same principal and unlock, different commitments, different prices");
 
-        vm.prank(alice); staking.deposit(1e18, 90);
+        vm.prank(alice); staking.deposit(1_000e18, 90);
         (uint256 dA, uint256 unlockA2, uint256 bpsA2, ) = staking.lockInfoOf(alice);
         assertEq(unlockA2, unlockA, "a shorter top-up keeps the existing unlock");
         assertEq(dA, rem, "new principal re-keys the position to the days that remain");

@@ -97,14 +97,14 @@ contract CapitalConservationTest is Test {
         st.deposit(15_000_000e18, 365);
 
         vm.prank(borrower);
-        st.deposit(1_000e18, 90);
+        st.deposit(2_000e18, 90);
         t += 100; vm.warp(t);
         vm.roll(block.number + 20);
         vm.prank(borrower);
-        st.borrow(500e18); // max LTV
+        st.borrow(1_000e18); // max LTV
 
         // Freeze maintenance so nothing liquidates the borrower, then let interest run for a
-        // very long time so the charge exceeds their 1_000e18 of collateral outright.
+        // very long time so the charge exceeds their 2_000e18 of collateral outright.
         bytes32 guardian = keccak256("GUARDIAN_ROLE");
         vm.prank(admin); st.grantRole(guardian, admin);
         vm.prank(admin); st.pause();
@@ -154,11 +154,11 @@ contract CapitalConservationTest is Test {
         vm.prank(whale);
         st.deposit(15_000_000e18, 90);
         vm.prank(borrower);
-        st.deposit(1_000e18, 90);
+        st.deposit(2_000e18, 90);
         t += 100; vm.warp(t);
         vm.roll(block.number + 20);
         vm.prank(borrower);
-        st.borrow(500e18);
+        st.borrow(1_000e18);
 
         bytes32 guardian = keccak256("GUARDIAN_ROLE");
         vm.prank(admin); st.grantRole(guardian, admin);

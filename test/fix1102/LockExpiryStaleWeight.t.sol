@@ -186,7 +186,7 @@ contract LapsedLockSplitTest is Base {
         vm.prank(f); token.approve(address(staking), type(uint256).max);
         (t0, tu) = _fixture(false, false);
         vm.prank(carol); staking.deposit(10 * S, 2555);
-        vm.prank(f); staking.deposit(S / 1_000_000, 2555);
+        vm.prank(f); staking.deposit(S / 1_000, 2555);
         vm.warp(tu - 1); vm.roll(block.number + 20);
         vm.prank(f); staking.claimRewards();
         vm.warp(tu); vm.roll(block.number + 1);

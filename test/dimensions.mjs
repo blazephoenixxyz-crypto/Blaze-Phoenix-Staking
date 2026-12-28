@@ -89,9 +89,16 @@ console.log('\n── D3 :: liveness — can the protocol be frozen or deadlocke
   // L3 — sweep budgets stay bounded no matter how crowded the registries get
   const w = await world();
   const { chain, staking, users } = w;
-  for (const u of users) await staking.send(u, 'deposit', [E18(1_000), 90]);
+  for (const u of users) await staking.send(u, 'deposit', [E18(2_000), 90]);
   chain.mine(11);
-  for (let i = 1; i < users.length; i++) await staking.send(users[i], 'borrow', [1n]);
+  let dust = true;
+  for (let i = 1; i < users.length; i++) {
+    const b = await staking.send(users[i], 'borrow', [E18(1_000)]);
+    const p = await staking.send(users[i], 'repay', [E18(1_000) - 1n]);   // 1 wei of debt left
+    dust = dust && b.ok && p.ok && BigInt((await staking.call('getUserInfo', [users[i].hex]))[1]) === 1n;
+  }
+  const crowd = BigInt(await staking.call('activeBorrowerCount'));
+  check(dust && crowd === BigInt(users.length - 1), 'D3/L3: setup, everyone but one is a borrower of 1 wei', `${crowd} registered, dust=${dust}`);
   chain.warp(500n * DAY); chain.mine(11);                       // every lock lapsed, long gap
   const mb = BigInt(await staking.call('maintenanceBudget')), lb = BigInt(await staking.call('lockSweepBudget'));
   console.log(`     ${await staking.call('activeBorrowerCount')} borrowers / ${await staking.call('activeLockerCount')} lockers → budgets ${mb} and ${lb}`);

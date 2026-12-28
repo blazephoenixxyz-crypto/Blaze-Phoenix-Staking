@@ -407,13 +407,83 @@ contract ForeignWindowTest is Test {
     // book solvent before and after the door reads short; (4) backing() that is not what the live
     // cells hold less the excess and the parked (Pot.book); (5) a shape that is not
     // ceil(sum / cellCap) live cells; (6) an emergency.
-    function testFuzz_EveryDoorEndsAsWithoutTheInflow(uint256[10] memory seeds) public {
+    // One bit of the first seed, which no step reads by itself, opens half of the sequences on dust.
+    // The other half starts on the empty book and still reaches every holder, door and amount.
+    function testFuzz_EveryDoorEndsAsWithoutTheInflow(uint256[10] memory seeds) public { _walk(seeds); }
+
+    /// The same walk over six sequences, picked out of sixteen drawn because they get there: the walk
+    /// above is green when no door of it ever settles emission on dust, and this one is not. The first
+    /// starts on the empty book and the others on dust. Six, for the default gas limit.
+    function test_TheWalkOfEveryDoorSettlesEmissionOnDust() public {
+        uint256 dust; uint256 openings;
+        uint256 id = vm.snapshotState();
+        uint8[6] memory pick = [1, 3, 4, 9, 10, 11];
+        for (uint256 i; i < pick.length; ++i) {
+            uint256[10] memory seeds;
+            for (uint256 k; k < seeds.length; ++k) seeds[k] = uint256(keccak256(abi.encode(uint256(pick[i]), k)));
+            (uint256 d, bool opened) = _walk(seeds);
+            dust += d;
+            if (opened) ++openings;
+            vm.revertToState(id);
+            vm.warp(_t); vm.roll(_b);
+        }
+        assertGt(dust, 0, "vacuous walk: no door settled a window of emission on dust");
+        assertTrue(openings != 0 && openings != pick.length, "vacuous walk: every sequence opens the same way");
+    }
+
+    /// The repayment that settles a window of emission on dust, against every amount and every cell. The
+    /// walk above draws one in thousands of doors, so the book is scripted: alice borrows the minimum
+    /// against the least stake that carries it, and a year past her lock the interest has taken her
+    /// weight under MIN_EMISSION_WEIGHT. No stake leaves while its loan is open, so nothing else does,
+    /// and no borrow settles such a window: on dust nobody has room for a loan of the minimum.
+    function test_ARepaymentThatSettlesEmissionOnDustEndsAsWithoutTheInflow() public {
+        _stake(alice, 2_000e18, 90);
+        vm.prank(alice); staking.borrow(1_000e18);
+        _skip(455 days);
+        vm.prank(alice); staking.claimRewards();                // past the lock, she weighs her net stake
+        _skip(1 days);
+        assertTrue(_onDust(), "setup: the book is not on dust");
+        _everyAmountEveryCell("repay on dust", alice, abi.encodeCall(staking.repay, (1)));
+
+        // the window it settles is the schedule times w / MIN_EMISSION_WEIGHT, and no more
+        (uint256 w, uint256 acc) = (staking.totalBoostedEffective(), staking.accRewardPerShare());
+        uint256 window = staking.emittedAt(_t) - staking.emittedAt(staking.lastRewardTime());
+        assertGt(window, 0, "setup: the window is empty");
+        (, uint256 debt,,,,,,,,,,,,) = staking.getUserInfo(alice);
+        vm.prank(alice); staking.repay(1);
+        assertEq(staking.accRewardPerShare() - acc, window * w / staking.MIN_EMISSION_WEIGHT() * 1e18 / w,
+            "the window of the repayment was not damped");
+        (, uint256 left,,,,,,,,,,,,) = staking.getUserInfo(alice);
+        assertEq(left, debt - 1, "the wei was not repaid");
+    }
+
+    /// A book that weighs less than MIN_EMISSION_WEIGHT, where every window of emission is damped. No
+    /// deposit makes one, being at least that weight: alice stakes the minimum, her lock runs out, and
+    /// she withdraws all but r of it, 1 wei to 999 tokens, in every order of magnitude.
+    function _openOnDust(uint256 s) internal {
+        uint256 h = uint256(keccak256(abi.encode(s, "dust")));
+        uint256 r = 1 + ((h >> 8) >> (h % 248)) % 999e18;
+        _stake(alice, 1_000e18, 90);
+        _skip(90 days + 22);                                    // the lock, and eleven blocks of 2 s
+        vm.prank(alice); staking.withdraw(1_000e18 - r);
+        assertTrue(_onDust(), "setup: the opening is not on dust");
+    }
+    function _onDust() internal view returns (bool) {
+        uint256 w = staking.totalBoostedEffective();
+        return w != 0 && w < staking.MIN_EMISSION_WEIGHT();
+    }
+
+    /// dust: the doors that settled a window of emission while the book was on dust.
+    function _walk(uint256[10] memory seeds) internal returns (uint256 dust, bool opened) {
         address[3] memory who = [alice, bob, carol];
+        opened = (seeds[0] >> 7) & 1 == 1;
+        if (opened) _openOnDust(seeds[0]);
         for (uint256 k; k < seeds.length; ++k) {
             uint256 s = seeds[k];
             address a = who[s % 3];
             uint256 op = (s >> 8) % 7;
-            uint256 x = bound(s >> 16, 1, Q);
+            // deposit and borrow start at their minimum; withdraw and repay carry the single wei
+            uint256 x = bound(s >> 16, op == 2 ? 1_000e18 : op == 6 ? 4_000e18 : 1, Q);
             if (op == 0) { _setWallet(a, bound(s >> 16, 0, W)); continue; }
             if (op == 1) { _skip(bound(s >> 16, 1 days, 200 days)); continue; }
             if (op == 2 || op == 5) { if (token.balanceOf(a) < x) _setWallet(a, x); }
@@ -421,11 +491,13 @@ contract ForeignWindowTest is Test {
                 : op == 3 ? abi.encodeCall(staking.withdraw, (x))
                 : op == 4 ? abi.encodeCall(staking.claimRewards, ())
                 : op == 5 ? abi.encodeCall(staking.repay, (x))
-                : abi.encodeCall(staking.borrow, (x / 4 + 1));
+                : abi.encodeCall(staking.borrow, (x / 4));
             uint256 h = uint256(keccak256(abi.encode(s)));
             address cell = Pot.at(staking, h % (Pot.opened(staking) + 1));
             uint256 g = ((h >> 8) >> (h % 248)) % (W + 1);      // every order of magnitude, 0 included
+            (bool damped, uint256 acc) = (_onDust(), staking.accRewardPerShare());
             _twin(string.concat("step ", vm.toString(k), " op ", vm.toString(op)), a, data, g, cell);
+            if (damped && staking.accRewardPerShare() > acc) ++dust;
             assertEq(Pot.live(staking), Pot.needed(staking), "shape");
             assertFalse(staking.emergencyMode(), "no emergency");
         }

@@ -54,6 +54,9 @@ contract EmissionCurveWalkTest is Base {
     // campaign statistics (per batch)
     uint256 internal nActions; uint256 internal nReverts; uint256 internal nSettles; uint256 internal nSplits;
     uint256 internal nCleanFull; uint256 internal nSeqs;
+    uint256 internal nDust;             // windows settled with 0 < weight < MIN_W and a reserve, over the whole run
+    uint256 internal nExitDust;         // those of them over the dust that a drawn collective exit left
+    bool internal byExit;
     uint256 internal worstGap;   uint256 internal worstGapJ;   uint256 internal worstGapI;
     uint256 internal worstUnder; uint256 internal worstUnderJ; uint256 internal worstUnderI;
     uint256 internal worstSplit; uint256 internal worstSplitJ; uint256 internal worstSplitI;
@@ -85,6 +88,25 @@ contract EmissionCurveWalkTest is Base {
         uint256 m = _draw() % 5;
         if (m == 0) return edge[_draw() % edge.length];
         return m < 3 ? _logUniform(lo, hi) : _uniform(lo, hi);
+    }
+
+    /// a deposit's amount, the same mixture from the deposit minimum (1,000 BZPX) up: the log-uniform
+    /// part draws its bit length between the two ends, so the small end is spread over its sizes and
+    /// not clamped onto one value; two of the ten boundary values stay below the minimum
+    function _depositAmount() internal returns (uint256 v) {
+        uint256 m = _draw() % 5;
+        if (m == 0) {
+            uint256[10] memory edge = [uint256(1), MIN_W - 1, MIN_W, MIN_W + 1, 2 * MIN_W, 10 * MIN_W, 100 * MIN_W, CAP - 1, CAP, CAP + 1];
+            return edge[_draw() % edge.length];
+        }
+        if (m >= 3) return _uniform(MIN_W, CAP);
+        uint256 lo; uint256 hi;
+        for (uint256 x = MIN_W; x != 0; x >>= 1) ++lo;
+        for (uint256 x = CAP; x != 0; x >>= 1) ++hi;
+        uint256 top = uint256(1) << (lo + _draw() % (hi - lo + 1) - 1);
+        v = top | (_draw() & (top - 1));
+        if (v < MIN_W) v = MIN_W;
+        if (v > CAP) v = CAP;
     }
 
     // ── the literal schedule ────────────────────────────────────────────────────────────────
@@ -121,11 +143,12 @@ contract EmissionCurveWalkTest is Base {
     // ── the shadow settle: what one settle at the present second must release ───────────────
     function _expect(uint256 tbe, uint256 reserve) internal returns (uint256 release) {
         uint256 nowT = vm.getBlockTimestamp();
+        if (tbe >= MIN_W) byExit = false;
         if (tbe == 0) { if (nowT > lastShadow && lastShadow < end) clean = false; lastShadow = nowT; return 0; }
         uint256 t = nowT < end ? nowT : end;
         if (t <= lastShadow) return 0;
         release = _oracle(t) - _oracle(lastShadow);
-        if (tbe < MIN_W) { release = release * tbe / MIN_W; clean = false; }
+        if (tbe < MIN_W) { release = release * tbe / MIN_W; clean = false; if (reserve != 0) { ++nDust; if (byExit) ++nExitDust; } }
         if (release > reserve) { release = reserve; clean = false; }
         lastShadow = nowT;
     }
@@ -197,10 +220,7 @@ contract EmissionCurveWalkTest is Base {
 
     function _deposit(uint256 j, uint256 i) internal {
         address who = actors[_draw() % actors.length];
-        uint256[] memory amtEdge = new uint256[](10);
-        amtEdge[0] = 1; amtEdge[1] = 2; amtEdge[2] = 1e18 - 1; amtEdge[3] = 1e18; amtEdge[4] = MIN_W - 1;
-        amtEdge[5] = MIN_W; amtEdge[6] = MIN_W + 1; amtEdge[7] = CAP - 1; amtEdge[8] = CAP; amtEdge[9] = CAP + 1;
-        uint256 amount = _mix(amtEdge, 1, CAP);
+        uint256 amount = _depositAmount();
         uint256 maxNow = s.maxLockDaysAvailable();
         uint256[] memory dayEdge = new uint256[](9);
         dayEdge[0] = 90; dayEdge[1] = 91; dayEdge[2] = 2554; dayEdge[3] = 2555; dayEdge[4] = maxNow == 0 ? 0 : maxNow - 1;
@@ -208,7 +228,14 @@ contract EmissionCurveWalkTest is Base {
         uint256 lockDays = _mix(dayEdge, 90, maxNow < 90 ? 90 : maxNow);
         (uint256 tbe, uint256 acc, uint256 res) = _snap();
         vm.prank(who);
-        try s.deposit(amount, lockDays) { _settled(true, tbe, acc, res, 0, j, i); } catch { _settled(false, tbe, acc, res, 0, j, i); }
+        try s.deposit(amount, lockDays) {
+            if (amount < MIN_W) _fail("a deposit below the minimum went through", j, i);
+            _settled(true, tbe, acc, res, 0, j, i);
+        } catch (bytes memory why) {
+            // below the minimum the refusal is the minimum's own, and nothing else is refused by it
+            if ((bytes4(why) == BlazePhoenixStaking.Staking__BelowMinimum.selector) != (amount < MIN_W)) _fail("the deposit minimum", j, i);
+            _settled(false, tbe, acc, res, 0, j, i);
+        }
     }
 
     function _claim(uint256 j, uint256 i) internal {
@@ -244,6 +271,44 @@ contract EmissionCurveWalkTest is Base {
         (uint256 tbe, uint256 acc, uint256 res) = _snap();
         vm.prank(who);
         try s.withdraw(amount) { _settled(true, tbe, acc, res, 0, j, i); } catch { _settled(false, tbe, acc, res, 0, j, i); }
+    }
+
+    /// The collective exit: the only road to a total weight below the mark, since no deposit is that
+    /// small. If the last lock runs out within 120 days, time passes to 11 blocks after it, everyone
+    /// leaves in full, and one wallet leaves dust behind; the windows that follow are settled on that
+    /// dust until somebody deposits again. With a longer lock standing it is an ordinary withdrawal.
+    function _drain(uint256 j, uint256 i) internal {
+        uint256 nowT = vm.getBlockTimestamp();
+        uint256 last = nowT;
+        for (uint256 a; a < actors.length; ++a) {
+            (uint256 st,,,,,,,,,, uint256 unlock,,,) = s.getUserInfo(actors[a]);
+            if (st != 0 && unlock > last) last = unlock;
+        }
+        if (last > nowT + 120 days) { _withdraw(j, i); return; }
+        vm.warp(last + 132);
+        vm.roll(vm.getBlockNumber() + 11);
+        _poke(j, i);
+        uint256 kind = _draw() % 3;
+        uint256 dust = kind == 0 ? 1 : (kind == 1 ? _uniform(2, 1e6) : _uniform(1e18, MIN_W - 1));
+        uint256 first = _draw() % actors.length;
+        for (uint256 q; q < actors.length; ++q) {
+            address who = actors[(first + q) % actors.length];
+            (uint256 staked,,,,,,,,,,,,,) = s.getUserInfo(who);
+            if (staked <= dust) continue;
+            uint256 amount = staked - dust;
+            (uint256 tbe, uint256 acc, uint256 res) = _snap();
+            vm.prank(who);
+            try s.withdraw(amount) { _settled(true, tbe, acc, res, 0, j, i); dust = 0; }
+            catch { _fail("an unlocked position could not leave", j, i); }
+        }
+    }
+
+    /// The drawn collective exit. The dust it leaves is told apart from the dust of the opening.
+    function _exitAll(uint256 j, uint256 i) internal {
+        bool full = s.totalBoostedEffective() >= MIN_W;
+        _drain(j, i);
+        uint256 w = s.totalBoostedEffective();
+        if (full && w != 0 && w < MIN_W) byExit = true;
     }
 
     function _pokeLock(uint256 j, uint256 i) internal {
@@ -335,7 +400,9 @@ contract EmissionCurveWalkTest is Base {
         }
         // One sequence in four is a SCHEDULE sequence: fully funded and staked above the mark in
         // the opening second, positions never reduced, so the whole 135M has to come out.
-        bool schedule = _draw() % 4 == 0;
+        // Every third sequence opens on dust instead, so a run of three or more always settles windows
+        // below the mark; three in eight of the rest keep the schedule sequences at one in four.
+        bool schedule = _draw() % 8 < 3 && j % 3 != 2;
         if (schedule) {
             (uint256 tbe, uint256 acc, uint256 res) = _snap();
             vm.prank(admin);
@@ -346,15 +413,35 @@ contract EmissionCurveWalkTest is Base {
             s.deposit(_uniform(MIN_W, CAP), _uniform(90, 2555));
             _settled(true, tbe, acc, res, 0, j, 0);
         }
+        // The dust opening: a deposit of the minimum that has run out its lock
+        // and left, then a first funding of any size, so that the dust has something to be paid from.
+        // It is built through the same settles as any action.
+        else if (j % 3 == 2) {
+            (uint256 tbe, uint256 acc, uint256 res) = _snap();
+            vm.prank(actors[0]);
+            s.deposit(MIN_W, 90);
+            _settled(true, tbe, acc, res, 0, j, 0);
+            _drain(j, 0);
+            tbe = s.totalBoostedEffective();
+            if (tbe == 0 || tbe >= MIN_W) _fail("setup: the opening is not on dust", j, 0);
+            uint256 amount = _uniform(1, ALL);
+            (tbe, acc, res) = _snap();
+            vm.prank(admin);
+            s.fundEmission(amount);
+            _settled(true, tbe, acc, res, amount, j, 0);
+            for (uint256 q; q < 4; ++q) _passTime(j, 0);
+        }
+        byExit = false;
         for (uint256 i = 1; i <= actions; ++i) {
-            uint256 a = _draw() % (schedule ? 6 : 8);
+            uint256 a = _draw() % (schedule ? 6 : 9);
             if (a < 2) _passTime(j, i);
             else if (a == 2) _deposit(j, i);
             else if (a == 3) _claim(j, i);
             else if (a == 4) _poke(j, i);
             else if (a == 5) _fund(j, i);
             else if (a == 6) _withdraw(j, i);
-            else _pokeLock(j, i);
+            else if (a == 7) _pokeLock(j, i);
+            else _exitAll(j, i);
         }
         // the forced close: past the end, one settle, then the sweep
         if (vm.getBlockTimestamp() <= end) { vm.warp(end + 1 + _draw() % 400 days); vm.roll(vm.getBlockNumber() + 20); }
@@ -402,5 +489,24 @@ contract EmissionCurveWalkTest is Base {
             console2.log(string.concat(
                 "ECW-SPLIT\t", vm.toString(k), "\t", vm.toString(worstSplit), "\t", vm.toString(worstSplitJ), "\t", vm.toString(worstSplitI)));
         }
+        console2.log(string.concat("ECW-DUST\t", vm.toString(nDust), "\t", vm.toString(nExitDust)));
+        assertGt(nDust, 0, "vacuous run: no window was settled below the minimum emission weight");
+        // three short sequences may draw no exit that lands; the test below covers the in-suite run
+        if (seqs >= 24 && actions >= 160) assertGt(nExitDust, 0, "vacuous run: no window was settled over the dust of a drawn exit");
+    }
+
+    /// One sequence in its own call frame, as MonteCarloWalk runs its own: the memory of a sequence is
+    /// released when the call returns, so several of campaign size fit the default gas limit.
+    function runSequence(uint256 k, uint256 j, uint256 actions) external {
+        require(msg.sender == address(this), "ECW: internal driver");
+        _sequence(k, j, actions);
+    }
+
+    /// The drawn collective exit fires: campaign-sized sequences of the first batch, until windows have been
+    /// settled over the dust one of them left. The windows of a dust opening do not count.
+    function test_ECW_theDrawnExitSettlesWindowsOnDust() public {
+        for (uint256 j; j < 24 && nExitDust == 0; ++j) this.runSequence(0, j, 160);
+        console2.log(string.concat("ECW-DUST\t", vm.toString(nDust), "\t", vm.toString(nExitDust)));
+        assertGt(nExitDust, 0, "vacuous run: no window was settled over the dust of a drawn exit");
     }
 }

@@ -50,7 +50,7 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
         assertEq(maxAvail, 0, "getUserInfo.maxBorrowAvailable publishes room borrow refuses");
         vm.prank(alice);
         vm.expectRevert(sel);
-        staking.borrow(1);
+        staking.borrow(1_000e18);
     }
 
     function test_MaxBorrowOfIsZeroWhileBorrowIsClosed_HardBreach() public {
@@ -97,9 +97,9 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
     }
 
     /// Bidirectional over the same block: m > 0 implies borrow(m) is accepted; a closed regime
-    /// publishes 0 and refuses borrow(1) with the regime's own selector.
+    /// publishes 0 and refuses the smallest borrow with the regime's own selector.
     function testFuzz_MaxBorrowOfIsPositiveOnlyWhereBorrowAcceptsIt(uint256 stake, uint8 regime) public {
-        stake = bound(stake, 1e15, 3_000_000e18);
+        stake = bound(stake, 2_000e18, 3_000_000e18);
         regime = uint8(bound(regime, 0, 3));
         _position(stake);
         bytes4 sel;
@@ -117,14 +117,14 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
         }
         uint256 m = staking.maxBorrowOf(alice);
         if (regime == 0) {
-            assertGt(m, 0, "open book, positive stake");
+            assertGt(m, 0, "open book, room for the smallest borrow");
             vm.prank(alice);
             staking.borrow(m);
         } else {
             assertEq(m, 0, "closed regime publishes room");
             vm.prank(alice);
             vm.expectRevert(sel);
-            staking.borrow(1);
+            staking.borrow(1_000e18);
         }
     }
 }

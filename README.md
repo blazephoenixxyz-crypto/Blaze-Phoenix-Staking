@@ -218,6 +218,9 @@ keepers alone.
 There is no liquid staking — **every deposit is a locked commitment** measured in days:
 
 - `deposit(uint256 amount, uint256 lockDays)` — `lockDays` is **min 90, max 2555 (7 years)**.
+- A deposit, a top-up or a borrow moves **at least 1,000 BZPX**. `repay` and `withdraw` take
+  any amount above zero. With less than 2,000 BZPX of stake there is no borrowing: a borrow from
+  zero debt is at most half of the stake.
 - A **decreasing countdown** caps every lock at the days remaining until the emission programme
   closes (`maxLockDaysAvailable()`, 8 years after the emission start), so **no lock can ever
   outlast emission**. The cap is the full 7 years until 2555 days remain (the end of year 1); with, say, 2 years

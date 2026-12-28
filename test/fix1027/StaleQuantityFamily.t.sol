@@ -140,10 +140,13 @@ contract StaleQuantityFamilyTest is Base {
     function test_P1_EMG_haircut_threshold_is_the_dust() public {
         _stake(alice, S, 90);
         _stake(bob, S, 90);
-        _stake(carol, 10e18, 90);
+        _stake(carol, 10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(carol);
-        staking.borrow(1e18);
+        vm.startPrank(carol);
+        staking.borrow(1_000e18);
+        staking.repay(999e18);
+        vm.stopPrank();
+        assertEq(staking.totalDebt(), 1e18, "setup: one token of debt is left");
         vm.warp(block.timestamp + 1 hours);
         _steal(Pot.held(staking) / 2);
         vm.prank(keeper);

@@ -60,13 +60,13 @@ contract ViewsQuoteEqualsExecutionTest is Base {
     // small debt-free depositor with full LTV headroom and no pending interest,
     // which isolates this item from MAXB-INT.
     function test_MAXB_UTIL_maxBorrowOfIsBorrowableUnderAggregateCap() public {
-        vm.prank(bob);   staking.deposit(1_000e18, 90);
-        vm.prank(alice); staking.deposit(10e18, 90);
+        vm.prank(bob);   staking.deposit(1_000_000e18, 90);
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(bob);   staking.borrow(500e18);           // bob at his LTV cap
+        vm.prank(bob);   staking.borrow(500_000e18);       // bob at his LTV cap
 
-        // util 500/1010 -> 347 bps; 7154 days of it debits ~340e18 from stake,
-        // leaving the book just under the 75% ceiling (room ~2.45e18 < alice's 5e18).
+        // util 500/1010 -> 347 bps; 7154 days of it debits ~340_000e18 from stake,
+        // leaving the book just under the 75% ceiling (room ~2_450e18 < alice's 5_000e18).
         vm.warp(block.timestamp + 7154 days);
         vm.prank(bob);   staking.claimRewards();           // realise the index
 
@@ -84,12 +84,11 @@ contract ViewsQuoteEqualsExecutionTest is Base {
         console2.log("maxBorrowOf(alice)", m);
         console2.log("aggregate util room", utilRoom);
 
-        if (m > 0) {
-            (bool ok, bytes4 sel) = _tryBorrow(alice, m);
-            if (!ok) console2.log("borrow(maxBorrowOf) reverted with UtilTooHigh:",
-                sel == BlazePhoenixStaking.Staking__UtilTooHigh.selector);
-            assertTrue(ok, "maxBorrowOf quoted an amount borrow() rejects under the aggregate utilisation cap");
-        }
+        assertGt(m, 0, "precondition: the room under the ceiling is a borrow the contract accepts");
+        (bool ok, bytes4 sel) = _tryBorrow(alice, m);
+        if (!ok) console2.log("borrow(maxBorrowOf) reverted with UtilTooHigh:",
+            sel == BlazePhoenixStaking.Staking__UtilTooHigh.selector);
+        assertTrue(ok, "maxBorrowOf quoted an amount borrow() rejects under the aggregate utilisation cap");
     }
 
     // ── MAXB-INT ─────────────────────────────────────────────────────────────
@@ -100,10 +99,10 @@ contract ViewsQuoteEqualsExecutionTest is Base {
     // State: a large pure staker keeps aggregate utilisation near 0%, so only
     // the LTV cap can bind.
     function test_MAXB_INT_maxBorrowOfIncludesPendingInterest() public {
-        vm.prank(carol); staking.deposit(100_000e18, 90);  // pure: keeps utilisation tiny
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(carol); staking.deposit(1_000_000e18, 90);  // pure: keeps utilisation tiny
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.borrow(100e18);           // well under the cap
+        vm.prank(alice); staking.borrow(1_000e18);         // well under the cap
 
         vm.warp(block.timestamp + 365 days);               // no touches
 
@@ -131,10 +130,10 @@ contract ViewsQuoteEqualsExecutionTest is Base {
     // (claimRewards with no emission funded moves nothing but interest). The
     // economic state does not change in that touch, so neither view may move.
     function test_HF_INT_viewsDoNotMoveUnderAccrualOnlyTouch() public {
-        vm.prank(carol); staking.deposit(100_000e18, 90);  // pure: keeps the rate flat
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(carol); staking.deposit(1_000_000e18, 90);  // pure: keeps the rate flat
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.borrow(400e18);
+        vm.prank(alice); staking.borrow(4_000e18);
 
         vm.warp(block.timestamp + 3650 days);              // ten years, no touches
 
@@ -157,11 +156,11 @@ contract ViewsQuoteEqualsExecutionTest is Base {
     // — which accrues first (:920) — accepts it.
     // Oracle: liquidate() itself, called last, as in LiquidationViewAgreement.
     function test_HF_INT_viewsAgreeWithLiquidateAfterUntouchedInterval() public {
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.borrow(500e18);           // 50% util -> 350 bps
+        vm.prank(alice); staking.borrow(5_000e18);         // 50% util -> 350 bps
 
-        // 30 years at 350 bps on 500e18 is ~525e18 of interest: stake ~475e18,
+        // 30 years at 350 bps on 5_000e18 is ~5_250e18 of interest: stake ~4_750e18,
         // past the 95% liquidation threshold (and below the debt).
         vm.warp(block.timestamp + 30 * 365 days);
 
@@ -188,24 +187,30 @@ contract ViewsQuoteEqualsExecutionTest is Base {
     // Oracle: claimPureYield() in the same block, paid amount measured by the
     // token balance change (no emission is funded, so rewards pay 0).
     // State: the debt is chosen so that totalStaked*WAD mod debt is large
-    // (1001e18 vs 499999999999999999251 -> 500 wei of re-derivation dust).
+    // (2002e18 vs 1000000000000000000001 -> 998 wei of re-derivation dust).
     function test_PEND_DISTRESS_pendingPureYieldEqualsClaimUnderClamp() public {
-        vm.prank(bob);   staking.deposit(1_000e18, 90);
-        vm.prank(carol); staking.deposit(1e18, 90);        // the only pure staker
-        vm.roll(block.number + 11);
-        vm.prank(bob);   staking.borrow(499_999_999_999_999_999_251);
+        // carol, the only pure staker, weighs under MIN_EMISSION_WEIGHT: she leaves all but one token
+        // after her first lock and locks that token again, before the book under test opens.
+        vm.prank(carol); staking.deposit(1_000e18, 90);
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.prank(carol); staking.withdraw(999e18);
+        vm.prank(carol); staking.lock(90);
+        assertLt(staking.totalBoostedPure(), staking.MIN_EMISSION_WEIGHT(), "setup: the pure pool is damped");
 
-        // ~349 bps for 100 years on ~500e18 is ~1745e18 > totalStaked = 1001e18: the clamp binds.
-        vm.warp(block.timestamp + 100 * 365 days);
+        vm.prank(bob);   staking.deposit(2_001e18, 90);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.prank(bob);   staking.borrow(1_000e18 + 1);
+
+        // ~349 bps for 100 years on ~1000e18 is ~3490e18 > totalStaked = 2002e18: the clamp binds.
+        vm.warp(vm.getBlockTimestamp() + 100 * 365 days);
 
         uint256 quote = staking.pendingPureYield(carol);
 
-        // In this book the projected pure yield (~971e18) exceeds the contract's cash
-        // (1001e18 deposited - ~500e18 lent = ~501e18), so the claim would revert
-        // Staking__TransferFailed before the comparison could be made. A plain token
-        // donation supplies the cash; it touches no accounting variable (the
-        // conservation check is delta-based) and pays nothing to carol by itself.
-        token.mint(Pot.cell(staking), 1_000e18);
+        // The damped pool is paid about 1.94e18 of the clamped interest. A plain token donation keeps
+        // the contract's cash (2002e18 deposited, ~1000e18 lent) out of the comparison; it touches no
+        // accounting variable (the conservation check is delta-based) and pays carol nothing by itself.
+        token.mint(Pot.cell(staking), 2_000e18);
 
         uint256 balBefore = token.balanceOf(carol);
         vm.prank(carol); staking.claimPureYield();

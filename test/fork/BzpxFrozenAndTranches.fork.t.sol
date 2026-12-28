@@ -118,14 +118,14 @@ contract BzpxFrozenAndTranchesForkTest is LiveCreator {
         assertEq(loan, 1_000_000e18 * 3 / 2, "setup: half of the stake");
         vm.prank(bob); s.borrow(loan);
         _on(30 days);
-        _give(dave, 10); _give(admin, 10);
+        _give(dave, 1_000e18); _give(admin, 10);
         assertTrue(_moves(), "setup: the token moves");
         _tracker(address(new RefusingTracker()));
         assertFalse(_moves(), "setup: the token is frozen");
 
         // what pulls is closed, by the custody's own error; the clock of the debt is not
         bytes4 no = BlazePhoenixStaking.Staking__TransferFailed.selector;
-        vm.expectRevert(no); vm.prank(dave); s.deposit(10, 90);
+        vm.expectRevert(no); vm.prank(dave); s.deposit(1_000e18, 90);
         vm.expectRevert(no); vm.prank(bob); s.repay(1);
         vm.expectRevert(no); vm.prank(admin); s.fundEmission(10);
         uint256 health = s.healthFactor(bob);

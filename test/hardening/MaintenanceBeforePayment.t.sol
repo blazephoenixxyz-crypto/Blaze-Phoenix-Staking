@@ -33,31 +33,31 @@ contract MaintenanceBeforePaymentTest is Base {
         _ageUntouchedBook();
     }
 
-    /// `withErin`: one more borrower holding a token's worth of debt, so she keeps LTV headroom.
+    /// `withErin`: one more borrower holding the minimum loan, a thousandth of her stake, so she keeps LTV headroom.
     /// `order`: the order the loans are opened in, the order the borrower registry holds them in.
     function _openUntouchedBook(bool withErin, address[4] memory order) internal {
         _fund(dave);
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(2_000_000e18, 90);
         vm.prank(carol);
-        staking.deposit(1_000e18, 365);
+        staking.deposit(1_000_000e18, 365);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.prank(dave);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         if (withErin) {
             _fund(erin);
             vm.prank(erin);
-            staking.deposit(1_000e18, 90);
+            staking.deposit(1_000_000e18, 90);
         }
         vm.roll(block.number + 11);
         for (uint256 i; i < 4; ++i) {
             address who = order[i];
             if (who == erin && !withErin) continue;
             vm.prank(who);
-            staking.borrow(who == erin ? 1e18 : who == carol ? 400e18 : 500e18);
+            staking.borrow(who == erin ? 1_000e18 : who == carol ? 400_000e18 : 500_000e18);
         }
     }
 
@@ -100,10 +100,10 @@ contract MaintenanceBeforePaymentTest is Base {
         (uint256 b0, uint256 bad0, uint256 paid0) =
             (token.balanceOf(carol), staking.totalBadDebt(), staking.totalRewardsPaid());
         vm.prank(carol);
-        staking.repay(1e18);
+        staking.repay(1_000e18);
         assertGt(staking.totalBadDebt(), bad0 + DUST, "setup: the sweep booked a third-party loss");
         assertFalse(staking.isSolvent(), "setup: that loss left the pot short");
-        assertEq(token.balanceOf(carol), b0 - 1e18, "emission paid at par by the tx that left the pot short");
+        assertEq(token.balanceOf(carol), b0 - 1_000e18, "emission paid at par by the tx that left the pot short");
         assertEq(staking.totalRewardsPaid(), paid0, "no emission counted as paid");
         assertGe(staking.pendingRewards(carol), pend, "the earned emission stays credited");
     }
@@ -113,7 +113,7 @@ contract MaintenanceBeforePaymentTest is Base {
         _untouchedBook();
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
-        staking.withdraw(1e18);
+        staking.withdraw(1_000e18);
     }
 
     /// The same exit with nothing pending: alice claims while paused (no sweep), so no settle of hers
@@ -133,7 +133,7 @@ contract MaintenanceBeforePaymentTest is Base {
         assertTrue(staking.isSolvent(), "setup: the book reads solvent before the withdraw");
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
-        staking.withdraw(1e18);
+        staking.withdraw(1_000e18);
     }
 
     /// A loan is a payment at par: the borrow reads the pot after the sweep's loss. Erin borrows
@@ -142,7 +142,7 @@ contract MaintenanceBeforePaymentTest is Base {
         _untouchedBook(true);
         vm.prank(erin);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
     }
 
     /// A keeper's lock poke: the poked owner is settled after the sweep's loss, so its emission is
@@ -248,24 +248,24 @@ contract MaintenanceBeforePaymentTest is Base {
     // ── the seizure, inside the same window. Erin is seized with equity left and bob, scanned
     // after her, books a loss the reserve cannot cover; both read the pot before bob's loss.
 
-    /// Alice pure; erin borrows 248 and bob 500 against 1,000 each, erin registered first. One more
+    /// Alice pure; erin borrows 248,000 and bob 500,000 against 1,000,000 each, erin registered first. One more
     /// transaction moves the cursor to her. 155 years at the rate the book starts with carry erin's
-    /// stake to 254.17, inside the seizure band with 6.17 of equity, and bob's interest past his.
+    /// stake to 254,170, inside the seizure band with 6,170 of equity, and bob's interest past his.
     function _seizableBesideALoss() internal {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         _fund(erin);
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(2_000_000e18, 90);
         vm.prank(erin);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(erin);
-        staking.borrow(248e18);
+        staking.borrow(248_000e18);
         vm.prank(bob);
-        staking.borrow(500e18);
+        staking.borrow(500_000e18);
         vm.prank(alice);
         staking.claimRewards();
         assertEq(uint256(vm.load(address(staking), bytes32(MAINT_CURSOR_SLOT))) % 2, 0, "setup: the window opens at erin");
@@ -314,11 +314,11 @@ contract MaintenanceBeforePaymentTest is Base {
         _seizableBesideALoss();
         (uint256 b0, uint256 bad0) = (token.balanceOf(bob), staking.totalBadDebt());
         vm.prank(bob);
-        staking.repay(1e18);
+        staking.repay(1_000e18);
         (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(erin);
         assertEq(st, 0, "setup: the window seized erin");
         assertGt(staking.totalBadDebt(), bad0 + DUST, "setup: the transaction booked bob's loss");
-        assertEq(token.balanceOf(bob), b0 - 1e18, "the bonus was paid at par ahead of the caller's own loss");
+        assertEq(token.balanceOf(bob), b0 - 1_000e18, "the bonus was paid at par ahead of the caller's own loss");
     }
 
     /// The batch poke carries the same borrower window and the same order. Bob, carrying an
@@ -510,16 +510,16 @@ contract MaintenanceBeforePaymentTest is Base {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(2_000_000e18, 90);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.prank(carol);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(bob);
-        staking.borrow(500e18);
+        staking.borrow(500_000e18);
         vm.prank(carol);
-        staking.borrow(400e18);
+        staking.borrow(400_000e18);
         vm.warp(block.timestamp + 365 days);
         vm.roll(block.number + 30);
         vm.recordLogs();
@@ -550,28 +550,28 @@ contract MaintenanceBeforePaymentTest is Base {
     function test_LOSSFIRST_order_deposit() public {
         _healthyBook();
         vm.prank(alice);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         _assertSweptBeforePaid(alice, alice);
     }
 
     function test_LOSSFIRST_order_borrow() public {
         _healthyBook();
         vm.prank(alice);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
         _assertSweptBeforePaid(alice, alice);
     }
 
     function test_LOSSFIRST_order_repay() public {
         _healthyBook();
         vm.prank(carol);
-        staking.repay(1e18);
+        staking.repay(1_000e18);
         _assertSweptBeforePaid(carol, carol);
     }
 
     function test_LOSSFIRST_order_withdraw() public {
         _healthyBook();
         vm.prank(alice);
-        staking.withdraw(1e18);
+        staking.withdraw(1_000e18);
         _assertSweptBeforePaid(alice, alice);
     }
 
@@ -624,7 +624,7 @@ contract MaintenanceBeforePaymentTest is Base {
     function _healthyBookWithAnIdleLocker() internal {
         _fund(dave);
         vm.prank(dave);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         _healthyBook();
     }
 
@@ -651,21 +651,21 @@ contract MaintenanceBeforePaymentTest is Base {
     function test_LOSSFIRST_thirdPartyOrder_deposit() public {
         _healthyBookWithAnIdleLocker();
         vm.prank(alice);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         _assertNoThirdPartyPaidBeforeTheSweepEnds(alice);
     }
 
     function test_LOSSFIRST_thirdPartyOrder_borrow() public {
         _healthyBookWithAnIdleLocker();
         vm.prank(alice);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
         _assertNoThirdPartyPaidBeforeTheSweepEnds(alice);
     }
 
     function test_LOSSFIRST_thirdPartyOrder_withdraw() public {
         _healthyBookWithAnIdleLocker();
         vm.prank(alice);
-        staking.withdraw(1e18);
+        staking.withdraw(1_000e18);
         _assertNoThirdPartyPaidBeforeTheSweepEnds(alice);
     }
 
@@ -752,7 +752,7 @@ contract MaintenanceBeforePaymentTest is Base {
         revert("the lock window normalised nobody");
     }
 
-    /// The caller's own loss. Bob borrows, the decades erode him, and he repays a token. His sweep
+    /// The caller's own loss. Bob borrows, the decades erode him, and he repays a thousand tokens. His sweep
     /// opens its lock window at alice, a lapsed pure staker, and his own settle books his loss.
     /// Booked before the sweep, it is read by her settle: credited, not paid. Red at 35dc558: she
     /// was paid at par and bob's settle then booked the bad debt that left the pot short.
@@ -760,12 +760,12 @@ contract MaintenanceBeforePaymentTest is Base {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(2_000_000e18, 90);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(1_000_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(bob);
-        staking.borrow(500e18);
+        staking.borrow(500_000e18);
         vm.warp(block.timestamp + 100 days + 120 * 365 days);
         vm.roll(block.number + 30);
         assertTrue(staking.isSolvent(), "setup: the book reads solvent before the transaction");
@@ -774,7 +774,7 @@ contract MaintenanceBeforePaymentTest is Base {
         (uint256 b0, uint256 bad0) = (token.balanceOf(alice), staking.totalBadDebt());
         vm.recordLogs();
         vm.prank(bob);
-        staking.repay(1e18);
+        staking.repay(1_000e18);
         _lockWindowOpenedAt(vm.getRecordedLogs(), alice, address(0));
         assertGt(staking.totalBadDebt(), bad0 + DUST, "setup: the transaction booked bob's loss");
         assertFalse(staking.isSolvent(), "setup: that loss left the pot short");
@@ -793,30 +793,30 @@ contract MaintenanceBeforePaymentTest is Base {
     /// borrower (it stops one short of yb) and the lock window at xp. Then 150 years pass: both
     /// locks lapse and yb's interest outgrows her stake, a loss the reserve cannot cover. xp is
     /// small because her settle returns the lapsed part of her boosted pure yield to the reserve
-    /// (LOCK-STALE); at 1,000 tokens that return covered all of yb's loss.
+    /// (LOCK-STALE); with a stake as large as yb's that return covered all of yb's loss.
     function _lockWindowMeetsAnUnattributedBorrower() internal {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         for (uint256 i; i < 10; ++i) {
             _fund(_tiny(i));
             vm.prank(_tiny(i));
-            staking.deposit(10e18, 90);
+            staking.deposit(10_000e18, 90);
         }
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(2_000_000e18, 90);
         _fund(xp);
         vm.prank(xp);
-        staking.deposit(10e18, 2555);
+        staking.deposit(10_000e18, 2555);
         _fund(yb);
         vm.prank(yb);
-        staking.deposit(1_000e18, 2555);
+        staking.deposit(1_000_000e18, 2555);
         vm.roll(block.number + 11);
         for (uint256 i; i < 10; ++i) {
             vm.prank(_tiny(i));
-            staking.borrow(1e18);
+            staking.borrow(1_000e18);
         }
         vm.prank(yb);
-        staking.borrow(500e18);
+        staking.borrow(500_000e18);
         vm.warp(block.timestamp + 91 days);
         vm.roll(block.number + 1);
         for (uint256 i; i < 10; ++i) {
@@ -859,7 +859,7 @@ contract MaintenanceBeforePaymentTest is Base {
         assertEq(staking.totalBadDebt(), bad0, "the lock window booked a loss after it paid at par");
         _lossesBeforeThirdPartyPayments(logs, alice);
         vm.prank(yb);
-        staking.repay(1e18);
+        staking.repay(1_000e18);
         assertGt(staking.totalBadDebt(), bad0 + DUST, "setup: yb's loss is real");
     }
 

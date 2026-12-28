@@ -98,19 +98,34 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
     /// untouched for 40 years, then a fresh paused read.
     uint256 internal constant DUST = 1e10;   // CONSERVATION_DUST, mirrored
 
+    /// Alice's small pure stake: 100 tokens on a fresh 90-day lock, below the 1,000 the pure yield
+    /// is divided by, so most of the pure share goes to the reserve. A deposit cannot be that small:
+    /// she deposits the minimum, exits down to it once her lock lapses, and locks again. Runs
+    /// before the emission is funded and before anyone borrows.
+    function _smallPureStake() internal {
+        vm.prank(alice);
+        staking.deposit(1_000e18, 90);
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.startPrank(alice);
+        staking.withdraw(900e18);
+        staking.lock(90);
+        vm.stopPrank();
+        assertEq(staking.totalStaked(), 100e18, "setup: a pure stake below the minimum weight");
+    }
+
     function _reserveBook() internal {
+        _smallPureStake();
         vm.prank(admin);
         staking.fundEmission(50_000_000e18);
-        vm.prank(alice);
-        staking.deposit(100e18, 90);
         vm.prank(carol);
         staking.deposit(1_000_000e18, 90);
-        vm.roll(block.number + 11);
+        vm.roll(vm.getBlockNumber() + 11);
         uint256 maxC = staking.maxBorrowOf(carol);
         vm.prank(carol);
         staking.borrow(maxC);
-        vm.roll(block.number + 11);
-        vm.warp(block.timestamp + 40 * 365 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.warp(vm.getBlockTimestamp() + 40 * 365 days);
         _freshReadPaused();
     }
 
@@ -158,13 +173,12 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
     function _collectedBook(uint256 borrowBps_, uint256 charged_)
         internal returns (uint256 r1, uint256 g1, uint256 s1)
     {
+        _smallPureStake();
         vm.prank(admin);
         staking.fundEmission(50_000_000e18);
-        vm.prank(alice);
-        staking.deposit(100e18, 90);
         vm.prank(carol);
         staking.deposit(1_000_000e18, 90);
-        vm.roll(block.number + 11);
+        vm.roll(vm.getBlockNumber() + 11);
         uint256 b = staking.maxBorrowOf(carol) * borrowBps_ / 10_000;
         vm.prank(carol);
         staking.borrow(b);
@@ -298,16 +312,15 @@ contract EmissionSweepKeepsTheBookSolventTest is Base {
     /// sweep is off). A control of an existing gate: green at 5424451 as well.
     /// Threshold from public views: thr = backing + DUST - (owed - L), L = TS + RR + PR - TD.
     function test_SWEEP_chargedLossKeepsTheReserveThatCoversIt() public {
-        vm.prank(alice);
-        staking.deposit(100e18, 90);
+        _smallPureStake();
         vm.prank(carol);
         staking.deposit(1_000_000e18, 90);
-        vm.roll(block.number + 11);
+        vm.roll(vm.getBlockNumber() + 11);
         uint256 maxC = staking.maxBorrowOf(carol);
         vm.prank(carol);
         staking.borrow(maxC);
         uint256 g0 = staking.totalInterestAccruedGlobal();
-        vm.roll(block.number + 11);
+        vm.roll(vm.getBlockNumber() + 11);
         vm.warp(vm.getBlockTimestamp() + 40 * 365 days);
         vm.prank(admin);
         staking.grantRole(keccak256("GUARDIAN_ROLE"), keeper);

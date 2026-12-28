@@ -233,7 +233,7 @@ contract MetamorphicRelationsTest is Base {
     /// resync to the same weight as one deposit of a + b; the reward debt is taken at the same
     /// accumulator. Expected exactly equal.
     function testFuzz_SplitDepositEarnsWhatOneDepositEarns(uint256 a, uint256 b, uint256 lockDays, uint256 dt) public {
-        a        = bound(a, 1, 7_500_000e18);        // a + b is at most one wallet's cap
+        a        = bound(a, 1_000e18, 7_500_000e18); // a + b is at most one wallet's cap
         b        = bound(b, 1_000e18, 7_500_000e18);
         lockDays = bound(lockDays, 90, MAXD);
         dt       = bound(dt, 1 hours, 4 * 365 days);

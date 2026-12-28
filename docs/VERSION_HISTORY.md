@@ -21,6 +21,25 @@ from v1 re-added.
 
 ---
 
+## A deposit or a borrow moves at least 1,000 BZPX (December 2026)
+
+Before any deployment and with `VERSION` unchanged. `deposit` (a new stake or a top-up) and `borrow`
+refuse an amount below 1,000 BZPX with a new error, `Staking__BelowMinimum`. Zero is one of those
+amounts: `deposit(0)` and `borrow(0)` reverted with `Staking__ZeroAmount` and now revert with
+`Staking__BelowMinimum`.
+
+- `repay`, `withdraw`, `lock`, `liquidate` and `emergencyWithdraw` have no minimum. `repay(0)` and
+  `withdraw(0)` still revert with `Staking__ZeroAmount`.
+- `maxBorrowOf`, and `maxBorrowAvailable` in `getUserInfo`, publish 0 when the room is below 1,000 BZPX.
+  `remainingStakeCapacity` still publishes the distance to the wallet limit as it is.
+- The minimum is a private constant, `MIN_ACTION_AMOUNT`. It bounds the call, not the balance: a
+  partial `repay` or `withdraw` can leave less.
+
+`docs/KNOWN_ISSUES.md` says what follows for a small stake and for a wallet near its limit. New:
+`test/fix1125/MinimumActionAmount.t.sol` (where the minimum is) and
+`test/attack/MinimumActionAttack.t.sol` (what it cannot be used for). Runtime: 24,573 bytes, 3 under
+the EIP-170 limit.
+
 ## The deploy script funds in tranches and names every role (December 2026)
 
 Before any deployment. This part changes no contract; the custody below does. BZPX lets an ordinary wallet hold 2.5 % of

@@ -40,14 +40,14 @@ contract WriteOffKeepsDeferredCreditTest is Base {
     function _emergencyBookWithCredit(uint256 yrs) internal {
         _fund(dave);
         vm.prank(admin); staking.fundEmission(2_000_000e18);
-        vm.prank(alice); staking.deposit(2_000e18, 90);
-        vm.prank(carol); staking.deposit(1_000e18, 365);
-        vm.prank(bob);   staking.deposit(1_000e18, 90);
-        vm.prank(dave);  staking.deposit(1_000e18, 90);
+        vm.prank(alice); staking.deposit(20_000e18, 90);
+        vm.prank(carol); staking.deposit(10_000e18, 365);
+        vm.prank(bob);   staking.deposit(10_000e18, 90);
+        vm.prank(dave);  staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(carol); staking.borrow(400e18);
-        vm.prank(bob);   staking.borrow(500e18);
-        vm.prank(dave);  staking.borrow(500e18);
+        vm.prank(carol); staking.borrow(4_000e18);
+        vm.prank(bob);   staking.borrow(5_000e18);
+        vm.prank(dave);  staking.borrow(5_000e18);
         uint256 t0 = block.timestamp;
 
         vm.warp(t0 + 30 days);
@@ -55,8 +55,8 @@ contract WriteOffKeepsDeferredCreditTest is Base {
         vm.prank(keeper); staking.pause();
         uint256 pot = Pot.held(staking);
         Pot.loseTo(staking, pot, SINK);
-        vm.prank(bob);  staking.repay(1e18);
-        vm.prank(dave); staking.repay(1e18);
+        vm.prank(bob);  staking.repay(10e18);
+        vm.prank(dave); staking.repay(10e18);
         address cell = Pot.cell(staking);
         vm.prank(SINK); token.transfer(cell, pot);
         vm.prank(admin); staking.unpause();

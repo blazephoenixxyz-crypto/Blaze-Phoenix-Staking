@@ -2,18 +2,18 @@
 pragma solidity 0.8.28;
 
 // =============================================================================
-//  RESIDUE DECOMPOSITION — replays one pre-registered Monte Carlo case (docs/MONTE_CARLO.md)
-//  with the same keccak chain and the same actions, and accounts, wei by wei, for the two
-//  quantities the campaign reports as distributions but does not explain:
+//  RESIDUE DECOMPOSITION — two books built by hand to the shape of two pre-registered Monte Carlo
+//  cases (docs/MONTE_CARLO.md), run on the walk's own set-up, ghosts and exits, that account,
+//  wei by wei, for the two quantities the campaign reports as distributions but does not explain:
 //
 //    R    = totalRewardDistributed - totalRewardsPaid - sum_i pendingRewards(i)   (the "residue")
 //    diff = |backing + badDebt + loss - (netPrincipal + reserves + (distributed - paid) + donated)|
 //           inside a breached emergency (MC-CONSERVE, amendment A3)
 //
-//  The ghosts are read only through views, so the trajectory is the one the campaign ran
-//  (the (k, j, i) coordinates and the R / S lines are the same). Every term of a decomposition
-//  is rebuilt on its own path (quotes before the exit, balances, the hatch's own reserve moves,
-//  and a settle preview), never from R or diff themselves.
+//  Neither book is a replay: the draws have changed since the campaign, and each test says which
+//  walks were searched for its shape without finding it. The ghosts are read only through views.
+//  Every term of a decomposition is rebuilt on its own path (quotes before the exit, balances, the
+//  hatch's own reserve moves, and a settle preview), never from R or diff themselves.
 // =============================================================================
 
 import {console2} from "forge-std/Test.sol";
@@ -160,17 +160,6 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         return (a * b) / c;   // the operands are below 2^128, no phantom overflow here
     }
 
-    function _runTo(uint256 k, uint256 j, uint256 stop) internal {
-        curK = k; curJ = j;
-        _fresh(k, j);
-        for (uint256 i = 0; i <= stop; i++) {
-            curI = i;
-            uint256 a = _rnd() % NACT;
-            _act(a);
-            _check(k, j, i, a);
-        }
-    }
-
     function _sumPending() internal view returns (uint256 e, uint256 p) {
         for (uint256 a = 0; a < nActors; a++) {
             e += _pending(actors[a]);
@@ -246,7 +235,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         uint256 explained = forfeitEmission + forfeitPure + sumP + L.distDown;
         console2.log("R - explained (abs, R above)", uint256(R) > explained ? uint256(R) - explained : explained - uint256(R), uint256(R) >= explained);
 
-        // the replay of the campaign's case on the 135M schedule: the same shape of book
+        // the shape of the campaign's case, on the 135M schedule
         assertGt(R, int256(DUST), "R is a real residue on the 135M schedule");
         assertEq(nExits, 1, "one emergency exit");
         assertGt(lossInjected, 0, "a breached emergency: the injected loss stands");
@@ -279,19 +268,28 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         assertGe(staking.owed(), uint256(R), "owed() reads high by R: counted with no position to claim it");
     }
 
-    /// The shape of the campaign's maximiser of MC-CONSERVE in docs/MONTE_CARLO.md, (k=0, j=21,
-    /// i=141), replayed at (k=7, j=2, i=156): with stakes capped at 15M the old coordinates draw
-    /// another walk, and of the 384 walks k = 0..15, j = 0..23 two reach this shape at their first
-    /// exit. This is the one with the larger diff; the other is (2,16,113).
-    /// Two stakers drawn, one exit inside a breached emergency: the loss was injected before the
+    /// A constructed book, not a replay: none of the 384 walks k = 0..15, j = 0..23 reaches this
+    /// shape at its first exit. It is the shape of the campaign's maximiser of MC-CONSERVE in
+    /// docs/MONTE_CARLO.md, (k=0, j=21, i=141), which this file later replayed at (7,2,156); with
+    /// deposits and borrows from 1,000 BZPX up those coordinates draw another walk.
+    /// Two stakers, one exit inside a breached emergency: the loss was injected before the
     /// emergency opened, so the exit found the backing the emergency opened with, paid its scaled
     /// share of it and left the rest in the pot, while the book debited the whole net equity.
     /// diff is the H-05 haircut of that exit, payout - mulDiv(payout, pot, eCorr), wei for wei.
-    function test_RD_conserveDiff_7_2_156_isTheHaircutOfOneExitAgainstABreachedPot() public {
-        _runTo(7, 2, 156);
+    /// By hand: 8M each, a pot of 4M against an equity of 16M, so the exit is paid 8M * 4 / 16 = 2M
+    /// and the haircut is 6M, whichever of the two leaves.
+    function test_RD_conserveDiff_constructedBook_noneOf384WalksReachesIt_isTheHaircutOfOneExitAgainstABreachedPot() public {
+        _fresh(7, 2);
         assertEq(nActors, 2, "two stakers drawn");
+        assertEq(staking.totalStaked(), 0, "setup: the book opens empty");
+        vm.prank(actors[0]); staking.deposit(8_000_000e18, 365);
+        vm.prank(actors[1]); staking.deposit(8_000_000e18, 365);
+        _pass(1 days);
+        _lose(Pot.held(staking) - 4_000_000e18);
+        assertTrue(_act(12), "setup: the breaker opened the emergency");
+        assertTrue(_act(15), "setup: the exit went through");
         (uint256 d,) = _diffNow();
-        assertEq(d, 6416709922138467881444679, "MC-CONSERVE diff of (7,2,156) as the scan logged it");
+        assertEq(d, 6_000_000e18, "MC-CONSERVE diff is the haircut worked by hand");
         _diffIsTheHaircut();
     }
 

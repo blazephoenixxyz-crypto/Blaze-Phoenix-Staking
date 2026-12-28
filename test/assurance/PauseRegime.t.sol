@@ -166,10 +166,10 @@ contract PauseRegimeTest is Base {
     function test_Y_emergencyWithdraw_emergency() public { _emergency(); vm.prank(bob); staking.emergencyWithdraw(); }
 
     // ── deposit / borrow / lock / liquidate: closed in both regimes ─────────────────────────
-    function test_Y_deposit_paused() public { _pause(); vm.prank(dave); vm.expectRevert(PAUSED); staking.deposit(1e18, 90); }
-    function test_Y_deposit_emergency() public { _emergency(); vm.prank(dave); vm.expectRevert(PAUSED); staking.deposit(1e18, 90); }
-    function test_Y_borrow_paused() public { _pause(); vm.prank(alice); vm.expectRevert(PAUSED); staking.borrow(1e18); }
-    function test_Y_borrow_emergency() public { _emergency(); vm.prank(alice); vm.expectRevert(PAUSED); staking.borrow(1e18); }
+    function test_Y_deposit_paused() public { _pause(); vm.prank(dave); vm.expectRevert(PAUSED); staking.deposit(1_000e18, 90); }
+    function test_Y_deposit_emergency() public { _emergency(); vm.prank(dave); vm.expectRevert(PAUSED); staking.deposit(1_000e18, 90); }
+    function test_Y_borrow_paused() public { _pause(); vm.prank(alice); vm.expectRevert(PAUSED); staking.borrow(1_000e18); }
+    function test_Y_borrow_emergency() public { _emergency(); vm.prank(alice); vm.expectRevert(PAUSED); staking.borrow(1_000e18); }
     function test_Y_lock_paused() public { _pause(); vm.prank(carol); vm.expectRevert(PAUSED); staking.lock(180); }
     function test_Y_lock_emergency() public { _emergency(); vm.prank(carol); vm.expectRevert(PAUSED); staking.lock(180); }
     function test_Y_liquidate_paused() public { _pause(); vm.prank(keeper); vm.expectRevert(PAUSED); staking.liquidate(alice); }
@@ -229,7 +229,7 @@ contract PauseRegimeTest is Base {
         vm.prank(carol); staking.claimRewards();
         vm.prank(alice); staking.repay(100e18);
         vm.prank(keeper); staking.deposit(1_000e18, 90);
-        vm.prank(alice); staking.borrow(100e18);
+        vm.prank(alice); staking.borrow(1_000e18);
         vm.prank(carol); staking.lock(180);
         vm.prank(keeper);
         vm.expectRevert(BlazePhoenixStaking.Staking__NotLiquidatable.selector);
@@ -247,7 +247,7 @@ contract PauseRegimeTest is Base {
         _emergency();
         vm.prank(admin); staking.cancelEmergency();
         // still paused after cancel: entries are closed, exits open
-        vm.prank(keeper); vm.expectRevert(PAUSED); staking.deposit(1e18, 90);
+        vm.prank(keeper); vm.expectRevert(PAUSED); staking.deposit(1_000e18, 90);
         vm.prank(alice); staking.repay(10e18);
         vm.prank(admin); staking.unpause();
         _allOpen();

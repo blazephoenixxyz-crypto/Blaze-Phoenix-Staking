@@ -85,7 +85,7 @@ contract TwinEmergenciesTest is TwinCampaign {
     function setUp() public {
         vm.warp(1_900_000_000); vm.roll(50_000_000);
         e = new TwinEmergencyHandler(); h = e;
-        _target();
+        _target(); _opensInDust();
         bytes4[] memory f = new bytes4[](1); f[0] = e.emergency.selector;
         targetSelector(FuzzSelector({addr: address(e), selectors: f}));
     }
@@ -95,5 +95,5 @@ contract TwinEmergenciesTest is TwinCampaign {
         assertEq(e.check(), "", "a property of the walk");
         assertEq(e.checkHalts(), "", "the halt");
     }
-    function afterInvariant() public override { super.afterInvariant(); e.reportHalts(); }
+    function afterInvariant() public override { _wentThroughDust(); super.afterInvariant(); e.reportHalts(); }
 }

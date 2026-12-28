@@ -24,11 +24,12 @@ pragma solidity 0.8.28;
 // the borrowers' collateral (`totalStaked -= slice`). With no pure weight it would go to
 // `protocolReserve` (the `else` branch). With a residual pure position, ALL of it goes there.
 // This is not yield created out of nothing — it is existing protocol revenue diverted by a
-// deposit of negligible cost.
+// position of negligible cost.
 //
 // SCENARIO. bob is the borrower: he generates the interest and, holding debt, his pure weight is
-// 0 by construction (`_computeBoost`: bp is non-zero only if `u.debt == 0`). mallory deposits 1
-// token and is the ONLY pure position in the book, so `totalBoostedPure ≈ 1.02e18` against
+// 0 by construction (`_computeBoost`: bp is non-zero only if `u.debt == 0`). mallory deposits
+// the minimum, withdraws all but 1 token when her lock lapses, locks that token again and is the
+// ONLY pure position in the book, so `totalBoostedPure ≈ 1.02e18` against
 // `MIN_EMISSION_WEIGHT = 1000e18` — a residual denominator, exactly the regime the sibling
 // channel damps.
 //
@@ -37,8 +38,8 @@ pragma solidity 0.8.28;
 // interest) for 1 token. With the sibling channel's damper she would receive
 // toPool·tbp/MIN ≈ 11.9e18 and the rest would stay with the protocol.
 //
-// A SINGLE WARP, values re-read live afterwards — the call-cache bug in this forge build makes
-// warp+view in a loop unreliable.
+// Explicit instants (T1 + n days), values re-read live afterwards: under via-IR a
+// `block.timestamp` read after a `vm.warp` may be folded.
 
 import {Test} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
@@ -73,6 +74,8 @@ contract PureYieldDustDenominatorTest is Test {
 
     uint256 constant WAD = 1e18;
     uint256 constant INITIAL_BAL = 500_000_000e18;
+    uint256 constant T0 = 1_900_000_000;
+    uint256 constant T1 = T0 + 90 days;                 // the residual book opens here
 
     function _fund(address u) internal {
         token.mint(u, INITIAL_BAL);
@@ -81,7 +84,7 @@ contract PureYieldDustDenominatorTest is Test {
     }
 
     function setUp() public {
-        vm.warp(1_900_000_000);
+        vm.warp(T0);
         token = new MockERC20PY();
         vm.prank(admin);
         staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
@@ -89,11 +92,21 @@ contract PureYieldDustDenominatorTest is Test {
     }
 
     /// The book in which the interest denominator is residual: one borrower (pure weight 0
-    /// because it holds debt) and a single pure position of 1 token.
+    /// because it holds debt) and a single pure position of 1 token. A deposit has a minimum of
+    /// 1,000 tokens and a withdrawal has none, so the residue is what an exit leaves behind, locked
+    /// again for 90 days. It is built before the first loan: no interest accrues until T1.
     function _residualPureBook() internal {
+        vm.prank(mallory); staking.deposit(1_000e18, 90);
+        vm.warp(T1); vm.roll(12);                       // the lock and the flash-loan delay lapse
+        vm.prank(mallory); staking.withdraw(999e18);
+        vm.prank(mallory); staking.lock(90);
         vm.prank(bob); staking.deposit(1_000_000e18, 90);
         vm.prank(bob); staking.borrow(400_000e18);
-        vm.prank(mallory); staking.deposit(1e18, 90);
+        // The 90-day boost: 10,000 + floor(750 * 90 / 365) + floor(250 * 90^2 / 365^2) = 10,199 bps.
+        assertEq(staking.totalBoostedPure(), 1.0199e18, "setup: 1 boosted token is the whole pure weight");
+        assertLt(staking.totalBoostedPure(), staking.MIN_EMISSION_WEIGHT(), "setup: residual denominator");
+        assertEq(staking.totalInterestAccruedGlobal(), 0, "setup: the interest starts with the residual book");
+        assertEq(token.balanceOf(mallory), INITIAL_BAL - 1e18, "setup: mallory has 1 token in the book");
     }
 
     function test_DustPurePositionCannotCaptureTheProtocolsInterest() public {
@@ -103,7 +116,7 @@ contract PureYieldDustDenominatorTest is Test {
         assertGt(tbp, 0, "precondition: mallory is a pure position");
         assertLt(tbp, staking.MIN_EMISSION_WEIGHT(), "precondition: residual denominator");
 
-        vm.warp(block.timestamp + 365 days);
+        vm.warp(T1 + 365 days);
 
         // A poke that does NOT add pure weight: bob holds debt, so his bp stays 0.
         vm.prank(bob); staking.repay(1);
@@ -136,7 +149,7 @@ contract PureYieldDustDenominatorTest is Test {
 
         uint256 reserveBefore = staking.protocolReserve();
 
-        vm.warp(block.timestamp + 365 days);
+        vm.warp(T1 + 365 days);
         vm.prank(bob); staking.repay(1);
 
         uint256 accrued     = staking.totalInterestAccruedGlobal();
@@ -160,10 +173,12 @@ contract PureYieldDustDenominatorTest is Test {
     function test_QuoteEqualsExecutionUnderResidualDenominator() public {
         _residualPureBook();
 
-        vm.warp(block.timestamp + 365 days);
-        vm.roll(block.number + 100);                          // anti-flash-loan guard
+        vm.warp(T1 + 365 days);
+        vm.roll(112);                                         // anti-flash-loan guard
 
         uint256 quoted = staking.pendingPureYield(mallory);   // quote BEFORE settling
+
+        assertGt(quoted, 1e18, "setup: the quote is worth far more than the tolerance below");
 
         uint256 balBefore = token.balanceOf(mallory);
         vm.prank(mallory); staking.claimPureYield();          // execution
@@ -181,7 +196,7 @@ contract PureYieldDustDenominatorTest is Test {
     function test_QuoteFreezesWithExecutionDuringEmergency() public {
         _residualPureBook();
 
-        vm.warp(block.timestamp + 30 days);
+        vm.warp(T1 + 30 days);
         vm.prank(bob); staking.repay(1);                       // settles the index before the halt
 
         vm.startPrank(admin);
@@ -190,7 +205,7 @@ contract PureYieldDustDenominatorTest is Test {
         vm.stopPrank();
 
         uint256 quotedAtHalt = staking.pendingPureYield(mallory);
-        vm.warp(block.timestamp + 365 days);                   // one year INSIDE the emergency
+        vm.warp(T1 + 30 days + 365 days);                      // one year INSIDE the emergency
         uint256 quotedLater  = staking.pendingPureYield(mallory);
 
         assertEq(quotedLater, quotedAtHalt, "the view accrued interest that execution froze");

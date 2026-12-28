@@ -41,11 +41,16 @@ abstract contract AgedLoans is Test {
         _on(60);
         _joins(alice, 2_000e18, 0);
         _joins(dave, 2_000e18, 0);
-        _joins(carla, 20_000e18, 100e18);
+        _joins(carla, 20_000e18, 1_000e18);                         // the smallest loan there is; she repays all but 100
+        vm.prank(carla); s.repay(900e18);
+        (, uint256 owes,,,,,,,,,,,,) = s.getUserInfo(carla);
+        assertEq(owes, 100e18, "setup: the small loan is of 100");
         _joins(big1, BIG, BIG / 2);
-        _joins(big2, BIG, BIG / 2);
-        (bool more, ) = _tries(big2, abi.encodeCall(s.borrow, (1e18)));
+        _joins(big2, BIG, 0);
+        (bool more, bytes4 why) = _tries(big2, abi.encodeCall(s.borrow, (BIG / 2 + 1)));
         assertFalse(more, "setup: the loans are at their ceiling");
+        assertEq(why, BlazePhoenixStaking.Staking__LTVExceeded.selector, "setup: and it is the loan-to-value ceiling");
+        vm.prank(big2); s.borrow(BIG / 2);
         _untilTheLoansAreNearTheLine();
     }
 

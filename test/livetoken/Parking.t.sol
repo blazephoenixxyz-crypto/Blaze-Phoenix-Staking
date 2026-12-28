@@ -333,14 +333,59 @@ contract ParkingTest is Test {
     // (4) a capped wallet above W; (5) not solvent; (6) parked left after each receiver empties its
     // wallet and claims: once for what is due, then once per W still parked. (On 6: it said twice
     // until a review counted the steps. Fourteen of them can park more than 2 W for one receiver.)
-    function testFuzz_ParkedPlusDeliveredEqualsPaidForEveryReceiverAndEverySequence(uint256[14] memory seeds) public {
+    // One bit of the first seed, which no step reads by itself, opens half of the sequences on dust.
+    // The other half starts on the empty book and still reaches every receiver, door and amount.
+    function testFuzz_ParkedPlusDeliveredEqualsPaidForEveryReceiverAndEverySequence(uint256[14] memory seeds) public { _walk(seeds); }
+
+    /// The same walk over six sequences, picked out of sixteen drawn because they get there: the walk
+    /// above is green when no door of it ever settles emission on dust, and this one is not. The first
+    /// starts on the empty book and the others on dust. Six, for the default gas limit.
+    function test_TheWalkOfTheParkedSettlesEmissionOnDust() public {
+        uint256 dust; uint256 openings;
+        uint256 id = vm.snapshotState();
+        uint8[6] memory pick = [1, 3, 4, 9, 10, 11];
+        for (uint256 i; i < pick.length; ++i) {
+            uint256[14] memory seeds;
+            for (uint256 k; k < seeds.length; ++k) seeds[k] = uint256(keccak256(abi.encode(uint256(pick[i]), k)));
+            (uint256 d, bool opened) = _walk(seeds);
+            dust += d;
+            if (opened) ++openings;
+            vm.revertToState(id);
+            vm.warp(_t); vm.roll(_b);
+        }
+        assertGt(dust, 0, "vacuous walk: no door settled a window of emission on dust");
+        assertTrue(openings != 0 && openings != pick.length, "vacuous walk: every sequence opens the same way");
+    }
+
+    /// A book that weighs less than MIN_EMISSION_WEIGHT, where every window of emission is damped. No
+    /// deposit makes one, being at least that weight: alice stakes the minimum, her lock runs out, and
+    /// she withdraws all but r of it, 1 wei to 999 tokens, in every order of magnitude.
+    function _openOnDust(uint256 s) internal {
+        uint256 h = uint256(keccak256(abi.encode(s, "dust")));
+        uint256 r = 1 + ((h >> 8) >> (h % 248)) % 999e18;
+        _stake(alice, 1_000e18);
+        _skip(90 days + 22);                                    // the lock, and eleven blocks of 2 s
+        vm.prank(alice); staking.withdraw(1_000e18 - r);
+        assertTrue(_onDust(), "setup: the opening is not on dust");
+    }
+    function _onDust() internal view returns (bool) {
+        uint256 w = staking.totalBoostedEffective();
+        return w != 0 && w < staking.MIN_EMISSION_WEIGHT();
+    }
+
+    /// dust: the steps that settled a window of emission while the book was on dust.
+    function _walk(uint256[14] memory seeds) internal returns (uint256 dust, bool opened) {
         address[3] memory who = [alice, bob, carol];
+        opened = (seeds[0] >> 7) & 1 == 1;
+        if (opened) _openOnDust(seeds[0]);
         for (uint256 k; k < seeds.length; ++k) {
             uint256 s = seeds[k];
             address a = who[s % 3];
             uint256 op = (s >> 8) % 8;
-            uint256 x = bound(s >> 16, 1, Q);
+            // deposit and borrow start at their minimum; withdraw and repay carry the single wei
+            uint256 x = bound(s >> 16, op == 2 ? 1_000e18 : op == 5 ? 4_000e18 : 1, Q);
             bool ok = true; bytes memory ret;
+            (bool damped, uint256 acc) = (_onDust(), staking.accRewardPerShare());
             if (op == 0) { _setWallet(a, bound(s >> 16, 0, W)); }
             else if (op == 1) { _skip(bound(s >> 16, 1 days, 400 days)); }
             // The payer is funded: a pull the depositor cannot cover is the payer's refusal, not a
@@ -358,6 +403,7 @@ contract ParkingTest is Test {
                 assertTrue(sel != TRANSFER_FAILED && sel != INVARIANT && sel != PAID_INTO_BREACH,
                     string.concat("a payment reverted: step ", vm.toString(k), " op ", vm.toString(op), " selector ", vm.toString(bytes32(sel)), staking.isSolvent() ? " solvent" : " in breach"));
             }
+            if (damped && staking.accRewardPerShare() > acc) ++dust;
             assertEq(_cells(), staking.backing() + _excess() + _parkedTotal(), "cells == book + excess + parked");
             assertEq(_parked(alice) + _parked(bob) + _parked(carol) + _parked(treasury), _parkedTotal(), "parkedTotal == sum");
             for (uint256 i; i < 3; ++i) assertLe(token.balanceOf(who[i]), W, "a wallet above the cap");

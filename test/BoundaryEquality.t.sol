@@ -38,13 +38,18 @@ contract BoundaryEqualityTest is Base {
     function test_DepositExactlyTheWalletCapSettles_OneWeiMoreIsRefused() public {
         uint256 cap = staking.MAX_STAKE_PER_WALLET();
         vm.prank(alice);
-        staking.deposit(cap, 90);
-        (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(alice);
-        assertEq(staked, cap, "the wallet holds exactly the cap");
+        staking.deposit(cap - P, 90);                   // one minimum deposit short of the cap
 
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
-        staking.deposit(1, 90);
+        staking.deposit(P + 1, 90);
+
+        bool settled;
+        vm.prank(alice);
+        try staking.deposit(P, 90) { settled = true; } catch {}
+        assertTrue(settled, "a deposit that lands exactly on the cap settles");
+        (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(alice);
+        assertEq(staked, cap, "the wallet holds exactly the cap");
 
         vm.prank(bob);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
@@ -54,13 +59,15 @@ contract BoundaryEqualityTest is Base {
     /// The first borrow may reach EXACTLY floor(stake * MAX_LTV / 100); one more wei is refused
     /// by the LTV guard, not by the utilisation cap (the book sits at 50 % < 75 %).
     function test_BorrowExactlyTheLtvCapSettles_OneWeiMoreIsRefused() public {
-        uint256 s = 1_001e18 + 1;                       // odd, so the floor is exercised
+        uint256 s = 2_001e18 + 1;                       // odd, so the floor is exercised
         uint256 cap = (s * 50) / 100;
         vm.prank(alice); staking.deposit(s, 90);
         vm.prank(bob);   staking.deposit(s, 90);
 
+        bool lent;
         vm.prank(alice);
-        staking.borrow(cap);
+        try staking.borrow(cap) { lent = true; } catch {}
+        assertTrue(lent, "a borrow that lands exactly on the LTV cap settles");
         (, uint256 debt,,,,,,,,,,,,) = staking.getUserInfo(alice);
         assertEq(debt, cap, "borrowed exactly the cap");
 

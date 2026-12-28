@@ -19,6 +19,8 @@ import {Pot} from "../Pot.sol";
 ///         to rewardReserve. What the own-loss cases watch is therefore a CREDIT the position
 ///         already carries, deferred while it was healthy (`_creditWhileHealthy`); the red amounts
 ///         quoted below were that stale-weight window.
+///         The book is three times the one those amounts were measured on (every loan is now at least
+///         the 1,000 BZPX minimum): same ratios and same emission, three times the bad debt.
 contract EmissionDeferredUnderBreachTest is Base {
     uint256 internal constant DUST = 1e10;
     address internal dave = address(0xD4);
@@ -26,7 +28,7 @@ contract EmissionDeferredUnderBreachTest is Base {
 
     /// Thirty days in, bob and dave (healthy) settle under a hard breach and carry the window as a
     /// credit. The pot is drained below its claims for the two settles (an external loss reads the
-    /// same to `_hardBreach()`), each repays 1e18, and the pot is restored. Paused: no sweep runs.
+    /// same to `_hardBreach()`), each repays 3e18, and the pot is restored. Paused: no sweep runs.
     function _creditWhileHealthy(uint256 t0) internal {
         vm.warp(t0 + 30 days);
         vm.prank(admin);
@@ -36,9 +38,9 @@ contract EmissionDeferredUnderBreachTest is Base {
         uint256 pot = Pot.held(staking);
         Pot.loseTo(staking, pot, SINK);
         vm.prank(bob);
-        staking.repay(1e18);
+        staking.repay(3e18);
         vm.prank(dave);
-        staking.repay(1e18);
+        staking.repay(3e18);
         address cell = Pot.cell(staking);
         vm.prank(SINK);
         token.transfer(cell, pot);
@@ -61,20 +63,21 @@ contract EmissionDeferredUnderBreachTest is Base {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         vm.prank(alice);
-        staking.deposit(2_000e18, 90);
+        staking.deposit(6_000e18, 90);
         vm.prank(carol);
-        staking.deposit(1_000e18, 365);
+        staking.deposit(3_000e18, 365);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(3_000e18, 90);
         vm.prank(dave);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(3_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(carol);
-        staking.borrow(400e18);
+        staking.borrow(1_200e18);
         vm.prank(bob);
-        staking.borrow(500e18);
+        staking.borrow(1_500e18);
         vm.prank(dave);
-        staking.borrow(500e18);
+        staking.borrow(1_500e18);
+        assertGt(staking.totalBoostedEffective(), staking.MIN_EMISSION_WEIGHT(), "setup: no window is damped");
         uint256 t0 = block.timestamp;
         _creditWhileHealthy(t0);
         vm.warp(t0 + 100 days + 60 * 365 days);
@@ -108,8 +111,8 @@ contract EmissionDeferredUnderBreachTest is Base {
         uint256 paidBefore = staking.totalRewardsPaid();
         uint256 b0 = token.balanceOf(carol);
         vm.prank(carol);
-        staking.repay(1e18);
-        assertEq(token.balanceOf(carol), b0 - 1e18, "repay under breach moved only the repayment");
+        staking.repay(3e18);
+        assertEq(token.balanceOf(carol), b0 - 3e18, "repay under breach moved only the repayment");
         assertEq(staking.totalRewardsPaid(), paidBefore, "no emission counted as paid");
         assertGe(staking.pendingRewards(carol), pend, "the earned emission stays credited");
     }
@@ -152,7 +155,7 @@ contract EmissionDeferredUnderBreachTest is Base {
         _breachedBook();
         uint256 pend = staking.pendingRewards(carol);
         vm.prank(carol);
-        staking.repay(1e18);
+        staking.repay(3e18);
         vm.prank(keeper);
         staking.absorbBadDebt(type(uint256).max);
         assertTrue(staking.isSolvent(), "setup: the loss is covered");
@@ -169,7 +172,7 @@ contract EmissionDeferredUnderBreachTest is Base {
     function test_EMISDEFER_emergencyExitForfeitsTheDeferredCredit() public {
         _breachedBook();
         vm.prank(carol);
-        staking.repay(1e18);
+        staking.repay(3e18);
         assertGt(staking.pendingRewards(carol), DUST, "setup: a credit was deferred");
         vm.prank(keeper);
         staking.tripBreaker();
@@ -223,8 +226,8 @@ contract EmissionDeferredUnderBreachTest is Base {
         (uint256 b0, uint256 bad0, uint256 paid0) =
             (token.balanceOf(bob), staking.totalBadDebt(), staking.totalRewardsPaid());
         vm.prank(bob);
-        staking.repay(1e18);
-        _assertOwnShortfallDeferred(b0 - 1e18, pend, bad0, paid0);
+        staking.repay(3e18);
+        _assertOwnShortfallDeferred(b0 - 3e18, pend, bad0, paid0);
     }
 
     function test_EMISDEFER_lockPokeThatBooksTheOwnersShortfallReadsThePotAfterIt() public {
@@ -265,18 +268,19 @@ contract EmissionDeferredUnderBreachTest is Base {
         vm.prank(admin);
         staking.fundEmission(2_000_000e18);
         vm.prank(carol);
-        staking.deposit(1_000e18, 365);
+        staking.deposit(3_000e18, 365);
         vm.prank(bob);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(3_000e18, 90);
         vm.prank(dave);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(3_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(carol);
-        staking.borrow(400e18);
+        staking.borrow(1_200e18);
         vm.prank(bob);
-        staking.borrow(500e18);
+        staking.borrow(1_500e18);
         vm.prank(dave);
-        staking.borrow(500e18);
+        staking.borrow(1_500e18);
+        assertGt(staking.totalBoostedEffective(), staking.MIN_EMISSION_WEIGHT(), "setup: no window is damped");
         uint256 t0 = block.timestamp;
         _creditWhileHealthy(t0);
         vm.warp(t0 + 60 * 365 days);

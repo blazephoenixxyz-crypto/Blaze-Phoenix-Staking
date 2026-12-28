@@ -230,8 +230,28 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
     /// run. This prints what the run reached; the deterministic walk below carries the per-action
     /// coverage claim and the paired mutants ([ATQ-staking-40], [42]) prove the campaign can fail.
     function afterInvariant() public view {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
         console2.log("atq-emg", handler.calls("declareEmergency"), handler.calls("emergencyWithdraw"), handler.haircutExits());
         console2.log("atq-emg2", handler.calls("cancelEmergency"), handler.lossEvents(), handler.breakerTrips());
+    }
+
+    /// The campaign has no gate per run, so the book in dust is reached here: the collective exit settles
+    /// windows under the minimum emission weight, a halt opens over it, and the checks hold all along.
+    function test_AtqTheCollectiveExitSettlesWindowsInDustAndAHaltOverItHolds() public {
+        handler.leaveDust(1);
+        assertEq(handler.dustSeasons(), 1, "the collective exit leaves the book in dust");
+        uint256 before = handler.dustWindows();
+        assertGt(before, 0, "windows settled under the minimum emission weight");
+        _check();
+        handler.declareEmergency();
+        assertEq(handler.dustWindows(), before + 1, "the halt settles the window that was open");
+        _check();
+        handler.passTime(30 days);
+        handler.emergencyWithdraw(0);
+        assertEq(staking.totalStaked(), 0, "the last wei left through the hatch");
+        handler.cancelEmergency();
+        assertFalse(staking.emergencyMode(), "and the halt ends");
+        _check();
     }
 
     /// Anti-vacuity and a deterministic path through every added action: the handler's emergency

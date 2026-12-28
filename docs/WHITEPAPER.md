@@ -355,6 +355,7 @@ Every deposit requires a lock duration in days:
 deposit(uint256 amount, uint256 lockDays)
 ```
 
+- **Smallest deposit or top-up:** 1,000 BZPX
 - **Minimum:** 90 days
 - **Maximum:** 2555 days (7 years)
 - **Countdown cap:** `min(MAX_LOCK_DAYS, daysUntilEmissionEnd)` — no lock can
@@ -444,6 +445,10 @@ maxBorrow = (staked − currentDebt) × MAX_LTV / 100
 The cap is measured on the net stake before the borrow (staked − debt), so the
 total a position reaches depends on how the borrowing is sliced; a single
 borrow from zero debt reaches the most.
+
+A borrow moves at least 1,000 BZPX, so the smallest stake that can borrow is
+2,000 BZPX, and 2,000 plus three times the debt once a debt is open. `repay`
+and `withdraw` take any amount above zero.
 
 ### 5.2 Interest rate model
 

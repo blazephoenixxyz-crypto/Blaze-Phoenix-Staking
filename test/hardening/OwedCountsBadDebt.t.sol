@@ -155,7 +155,7 @@ contract OwedCountsBadDebtTest is Base {
         _breachedBook();
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
     }
 
     function test_E3_claimRewardsClosesUnderBreach() public {

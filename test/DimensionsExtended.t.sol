@@ -40,10 +40,10 @@ contract DimensionsExtendedTest is Base {
     function test_Dim9_InvoluntarySweepMatchesExplicitLiquidation() public {
         uint256 b = block.number;
         vm.prank(alice);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(2_000e18, 90);
         b += 11; vm.roll(b);
         vm.prank(alice);
-        staking.borrow(500e18); // exactly MAX_LTV (50%)
+        staking.borrow(1_000e18); // exactly MAX_LTV (50%)
 
         _driveUnderwater(alice);
         assertEq(staking.daysToLiquidation(alice), 0, "warm-up must reach the liquidation threshold");
@@ -131,9 +131,9 @@ contract DimensionsExtendedTest is Base {
         for (uint256 i; i < 110; ++i) {
             address who = address(uint160(0x10000 + i));
             _fund(who);
-            vm.prank(who); staking.deposit(1_000e18, 90);
+            vm.prank(who); staking.deposit(1_000_000e18, 90);
             b += 11; vm.roll(b);
-            vm.prank(who); staking.borrow(1e18);
+            vm.prank(who); staking.borrow(1_000e18);
         }
         assertEq(staking.activeBorrowerCount(), 110);
         assertEq(staking.maintenanceBudget(), 3, "density term must scale exactly as MAINT_BASE + len/MAINT_DENSITY");
@@ -149,9 +149,9 @@ contract DimensionsExtendedTest is Base {
         for (uint256 i; i < n; ++i) {
             address who = address(uint160(0x30000 + i));
             _fund(who);
-            vm.prank(who); staking.deposit(1_000e18, 90);
+            vm.prank(who); staking.deposit(1_000_000e18, 90);
             b += 11; vm.roll(b);
-            vm.prank(who); staking.borrow(1e18);
+            vm.prank(who); staking.borrow(1_000e18);
         }
 
         uint256 t = block.timestamp + 60 days; // 60d / 15min >> MAINT_MAX_SCAN on its own
@@ -175,9 +175,9 @@ contract DimensionsExtendedTest is Base {
         for (uint256 i; i < n; ++i) {
             address who = address(uint160(0x20000 + i));
             _fund(who);
-            vm.prank(who); staking.deposit(1_000e18, 90);
+            vm.prank(who); staking.deposit(2_000e18, 90);
             b += 11; vm.roll(b);
-            vm.prank(who); staking.borrow(500e18);
+            vm.prank(who); staking.borrow(1_000e18);
         }
 
         // All 12 share ONE global pool: warming borrower[0] up via claimRewards() would also
@@ -238,9 +238,9 @@ contract DimensionsExtendedTest is Base {
 
     function test_Dim12_LendingSurvivesForeverAfterEmissionEnd() public {
         uint256 b = block.number;
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(alice); staking.deposit(2_500e18, 90);
         b += 11; vm.roll(b);
-        vm.prank(alice); staking.borrow(400e18);
+        vm.prank(alice); staking.borrow(1_000e18);
 
         uint256 t = staking.emissionEnd() + 365 days; // one year past the emission close
         vm.warp(t);
@@ -249,7 +249,7 @@ contract DimensionsExtendedTest is Base {
         // must keep working indefinitely, since interest/pure-yield is funded by borrowers'
         // interest, not the emission reserve.
         vm.prank(alice);
-        staking.repay(400e18);
+        staking.repay(1_000e18);
         b += 11; vm.roll(b);
         t += 91 days; vm.warp(t); // clear the (already-expired) lock
 

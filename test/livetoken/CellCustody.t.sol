@@ -90,12 +90,16 @@ contract CellCustodyTest is Test {
 
     // ── the 15M per-wallet cap ──────────────────────────────────────────────────────────────
     function test_WalletCapFifteenMillionSettlesAndOneWeiMoreIsRefused() public {
-        vm.prank(alice); staking.deposit(CAP_LITERAL, 90);
+        vm.prank(alice); staking.deposit(CAP_LITERAL - 1_000e18, 90);
+        vm.prank(alice);
+        vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
+        staking.deposit(1_000e18 + 1, 90);
+        vm.prank(alice); staking.deposit(1_000e18, 90);
         (uint256 staked, , , , , , , , , , , , , ) = staking.getUserInfo(alice);
         assertEq(staked, CAP_LITERAL, "exactly the cap settled");
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
-        staking.deposit(1, 90);
+        staking.deposit(1_000e18, 90);
     }
 
     // ── two stakers at the cap: 30M in custody, above what one address may hold ─────────────
@@ -312,10 +316,18 @@ contract CellCustodyTest is Test {
             uint256 u = seeds[k] & 1;
             uint256 op = (seeds[k] >> 1) % 3;
             _skip();
-            if (op == 0 && staked[u] < CAP_LITERAL) {
-                uint256 a = bound(seeds[k] >> 8, 1, CAP_LITERAL - staked[u]);
+            if (op == 0 && staked[u] <= CAP_LITERAL - 1_000e18) {
+                uint256 a = bound(seeds[k] >> 8, 1_000e18, CAP_LITERAL - staked[u]);
                 vm.prank(who[u]); s.deposit(a, 90);
                 staked[u] += a;
+                if (staked[u] >= 2_000e18) {
+                    // no deposit brings a cell less than 1,000 tokens: a repayment brings it a single wei
+                    vm.startPrank(who[u]);
+                    s.borrow(1_000e18); s.repay(1);
+                    assertEq(s.backing() + 1_000e18 - 1, staked[0] + staked[1] + donatedLive, "a wei repaid is not in the book");
+                    s.repay(1_000e18 - 1);
+                    vm.stopPrank();
+                }
             } else if (op == 1 && staked[u] != 0) {
                 uint256 a = bound(seeds[k] >> 8, 1, staked[u]);
                 vm.prank(who[u]); s.withdraw(a);

@@ -261,7 +261,7 @@ contract EMGHaircutUnderwaterTest is Test {
         vm.prank(admin); staking.cancelEmergency();
         vm.prank(admin); staking.unpause();
         vm.roll(block.number + 2);
-        vm.prank(bob); staking.deposit(1e18, 90);   // any action advances the index from NOW
+        vm.prank(bob); staking.deposit(1_000e18, 90);   // any action advances the index from NOW
         // one block of interest at most — the year under halt was not charged.
         assertApproxEqAbs(staking.accInterestPerDebt(), idxAtHalt, 1e12,
             "no retroactive charge for the frozen window");
@@ -272,12 +272,12 @@ contract EMGHaircutUnderwaterTest is Test {
     // exactly as before the fix. Guards against the haircut taxing a solvent exit.
     // ─────────────────────────────────────────────────────────────────────────────────────
     function test_EMG_SolventEmergency_FullEquityUnchanged() public {
-        vm.prank(alice); staking.deposit(1000e18, 365);
+        vm.prank(alice); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
-        vm.prank(alice); staking.borrow(300e18);
-        assertEq(staking.backing(), 700e18, "pot == E boundary");
+        vm.prank(alice); staking.borrow(3_000e18);
+        assertEq(staking.backing(), 7_000e18, "pot == E boundary");
         _declareEmergency();
         uint256 got = _exit(alice);
-        assertEq(got, 700e18, "full net equity, no haircut when solvent");
+        assertEq(got, 7_000e18, "full net equity, no haircut when solvent");
     }
 }

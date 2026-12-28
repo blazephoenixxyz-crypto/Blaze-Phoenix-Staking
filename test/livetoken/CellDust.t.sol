@@ -139,10 +139,18 @@ contract CellDustTest is Test {
             uint256 u = seeds[k] & 1;
             uint256 op = (seeds[k] >> 1) % 3;
             _skip();
-            if (op == 0 && staked[u] < Q) {
-                uint256 a = bound(seeds[k] >> 8, 1, Q - staked[u]);
+            if (op == 0 && staked[u] <= Q - 1_000e18) {
+                uint256 a = bound(seeds[k] >> 8, 1_000e18, Q - staked[u]);
                 vm.prank(who[u]); staking.deposit(a, 90);
                 staked[u] += a;
+                if (staked[u] >= 2_000e18) {
+                    // no deposit pulls less than 1,000 tokens over the dust: a repayment pulls a single wei
+                    vm.startPrank(who[u]);
+                    staking.borrow(1_000e18); staking.repay(1);
+                    assertEq(staking.backing() + 1_000e18 - 1, staked[0] + staked[1] + donatedLive, "a wei repaid is not in the book");
+                    staking.repay(1_000e18 - 1);
+                    vm.stopPrank();
+                }
             } else if (op == 1 && staked[u] != 0) {
                 uint256 a = bound(seeds[k] >> 8, 1, staked[u]);
                 vm.prank(who[u]); staking.withdraw(a);

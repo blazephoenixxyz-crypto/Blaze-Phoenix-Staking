@@ -213,18 +213,18 @@ contract HardeningH05EmergencyHaircutTest is Test {
     // never tax a solvent exit.
     // ─────────────────────────────────────────────────────────────────────────────────────
     function test_H05_SolventEmergency_FullNetEquityUnchanged() public {
-        vm.prank(alice); staking.deposit(1000e18, 365);
+        vm.prank(alice); staking.deposit(10_000e18, 365);
         vm.roll(block.number + 2);
-        vm.prank(alice); staking.borrow(300e18);
+        vm.prank(alice); staking.borrow(3_000e18);
 
-        assertEq(staking.backing(), 700e18, "pot == claims: the boundary, not a shortfall");
-        assertEq(staking.totalStaked() - staking.totalDebt(), 700e18);
+        assertEq(staking.backing(), 7_000e18, "pot == claims: the boundary, not a shortfall");
+        assertEq(staking.totalStaked() - staking.totalDebt(), 7_000e18);
         assertTrue(staking.isSolvent());
 
         _declareEmergency();
 
         uint256 aliceGot = _exit(alice);
-        assertEq(aliceGot, 700e18, "full net equity = staked - debt, no haircut when solvent");
+        assertEq(aliceGot, 7_000e18, "full net equity = staked - debt, no haircut when solvent");
         assertEq(staking.backing(), 0);
         assertEq(staking.owed(), 0);
     }

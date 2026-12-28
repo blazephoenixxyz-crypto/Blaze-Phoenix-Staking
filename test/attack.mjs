@@ -128,8 +128,8 @@ await test('A5 LTV cannot be exceeded, single-shot or incrementally', async () =
   let r = await staking.send(mallory, 'borrow', [E18(500_001)]);
   ok(!r.ok && r.revert === 'Staking__LTVExceeded', `>50% single -> LTVExceeded (${r.revert})`);
   await staking.send(mallory, 'borrow', [E18(500_000)]);    // exactly 50%
-  r = await staking.send(mallory, 'borrow', [E18(1)]);      // one wei more
-  ok(!r.ok && r.revert === 'Staking__LTVExceeded', `+1 over cap -> LTVExceeded (${r.revert})`);
+  r = await staking.send(mallory, 'borrow', [E18(1000)]);   // the smallest borrow there is
+  ok(!r.ok && r.revert === 'Staking__LTVExceeded', `the minimum over cap -> LTVExceeded (${r.revert})`);
   await mustStaySolvent(staking, 'A5');
 });
 
@@ -189,11 +189,14 @@ await test('A8 an existing lock can never be shortened', async () => {
 // ─────────────────────────────────────────────────────────────────────────────
 await test('A9 per-wallet stake cap cannot be exceeded across deposits', async () => {
   const { chain, staking, mallory } = await setup();
-  const full = await staking.send(mallory, 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
-  ok(full.ok, `the cap itself is accepted (${full.revert})`);
+  const cap = BigInt(await staking.call('MAX_STAKE_PER_WALLET'));
+  const near = await staking.send(mallory, 'deposit', [cap - E18(1000), 365]);
+  ok(near.ok, `the cap less one minimum is accepted (${near.revert})`);
   chain.mine(2);
-  let r = await staking.send(mallory, 'deposit', [E18(1), 365]);
-  ok(!r.ok && r.revert === 'Staking__CapExceeded', `+1 over cap -> CapExceeded (${r.revert})`);
+  let r = await staking.send(mallory, 'deposit', [E18(1000) + 1n, 365]);
+  ok(!r.ok && r.revert === 'Staking__CapExceeded', `one wei over cap -> CapExceeded (${r.revert})`);
+  r = await staking.send(mallory, 'deposit', [E18(1000), 365]);
+  ok(r.ok, `the cap itself is accepted (${r.revert})`);
   await mustStaySolvent(staking, 'A9');
 });
 
