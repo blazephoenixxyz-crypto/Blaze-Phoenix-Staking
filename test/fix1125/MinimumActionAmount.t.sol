@@ -331,10 +331,15 @@ contract MinimumActionAmountTest is Base {
 
     function test_MaxBorrowOfIsZeroWhileTheUtilisationRoomIsOneWeiBelowTheMinimum() public {
         _bookWithUtilisationRoom(1_000e18 - 1);
-        assertEq(staking.maxBorrowOf(alice), 0, "maxBorrowOf publishes room borrow refuses");
+        assertEq(staking.maxBorrowOf(alice), 0, "the room is one wei short of the minimum");
         vm.startPrank(alice);
         vm.expectRevert(BELOW_MINIMUM);
         staking.borrow(1_000e18 - 1);
+        // The view rounds the room down and the ceiling floors its ratio, so within that rounding `borrow`
+        // still takes the minimum: the view may publish less than `borrow` accepts, and never more.
+        uint256 before_ = vm.snapshotState();
+        staking.borrow(1_000e18);
+        assertTrue(vm.revertToState(before_), "setup: the state came back");
         // The ceiling compares a floored ratio, so it first refuses one step of that ratio
         // (totalStaked / WAD) past the room; the view stays on the safe side of it.
         uint256 step = staking.totalStaked() / 1e18 + 1;

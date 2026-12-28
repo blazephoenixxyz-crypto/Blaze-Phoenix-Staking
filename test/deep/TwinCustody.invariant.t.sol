@@ -306,24 +306,31 @@ contract TwinHandler is Test {
         require(vm.getBlockTimestamp() == now_ + d, "setup: the clock did not move");
         return d;
     }
+    /// Where the doors that move the clock stop. A walk still without a season of its own keeps the last 120
+    /// days for it: the longest wait `_leaveDust` accepts, so no draw of silences can leave it without one.
+    function _last() internal view returns (uint256 end) {
+        end = start + horizon;
+        if (_short() && horizon > 120 days) end -= 120 days;
+        if (end < vm.getBlockTimestamp()) end = vm.getBlockTimestamp();
+    }
     /// Blocks of 0.2 s: the clock moves one second in five blocks.
     function tick(uint256 blocks) external {
         _step(blocks);
         blocks = 1 + blocks % 30;
         fifth += blocks;
-        vm.warp(_min(vm.getBlockTimestamp() + fifth / 5, start + horizon));   // `_pass` counts what is left to the horizon
+        vm.warp(_min(vm.getBlockTimestamp() + fifth / 5, _last()));
         vm.roll(vm.getBlockNumber() + blocks);
         fifth %= 5;
     }
     function silence(uint256 d) external {
         _step(d);
-        d = _pass(d % longest);
+        d = _pass(_min(d % longest, _last() - vm.getBlockTimestamp()));
         if (d > silenceMax) silenceMax = d;
         _watch();
     }
     function longPause(uint256 d, uint256 x) external {
         _both(GUARDIAN, abi.encodeCall(BlazePhoenixStaking.pause, ()));
-        d = _pass(d % 200 days);
+        d = _pass(_min(d % 200 days, _last() - vm.getBlockTimestamp()));
         if (d > pauseMax) pauseMax = d;
         _both(_user(x), abi.encodeCall(BlazePhoenixStaking.claimRewards, ()));    // the exits stay open
         _both(ADMIN, abi.encodeCall(BlazePhoenixStaking.unpause, ()));
@@ -545,6 +552,12 @@ contract TwinCustodyEightYearsTest is TwinCampaign {
         _target(); _opensInDust();
     }
     function afterInvariant() public override { _wentThroughDust(); super.afterInvariant(); }
+    /// The longest silences first, more than the eight years hold: the walk still has its own season.
+    function test_SilencesThatFillTheYearsLeaveRoomForTheSeason() public {
+        for (uint256 i; i < 12; ++i) h.silence(400 days - 1);
+        for (uint256 i; i < 40 && h.seasonWindows() == 0; ++i) h.tick(i);
+        _wentThroughDust();
+    }
     /// forge-config: default.invariant.runs = 16
     /// forge-config: default.invariant.depth = 120
     function invariant_APushInsideADoorIsOutsideTheBook_AndDebtNeverHoldsPrincipal_EightYears() public {

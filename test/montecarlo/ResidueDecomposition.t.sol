@@ -182,8 +182,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
 
     /// The shape of the campaign's maximiser of R in docs/MONTE_CARLO.md, (k=6, j=10, i=144), built
     /// step by step. The campaign drew stakes up to 30M; at MAX_STAKE_PER_WALLET = 15M the same
-    /// coordinates draw another walk, with no exit in it, and none of the 384 walks k = 0..15,
-    /// j = 0..23 reaches this shape at its first exit. So the book is made, not found: two stakers
+    /// coordinates draw another walk. So the book is made, not found: two stakers
     /// with locks that lapse, a third whose interest pays them pure yield, a loss, the breaker,
     /// one exit paid in full and one holder left.
     /// R = the exiter's forfeited emission + the live holder's pure yield + the live holder's
@@ -268,9 +267,9 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         assertGe(staking.owed(), uint256(R), "owed() reads high by R: counted with no position to claim it");
     }
 
-    /// A constructed book, not a replay: none of the 384 walks k = 0..15, j = 0..23 reaches this
-    /// shape at its first exit. It is the shape of the campaign's maximiser of MC-CONSERVE in
-    /// docs/MONTE_CARLO.md, (k=0, j=21, i=141), which this file later replayed at (7,2,156); with
+    /// A constructed book, not a replay: it does not rely on any draw of the walk. It is the
+    /// shape of the campaign's maximiser of MC-CONSERVE in docs/MONTE_CARLO.md, (k=0, j=21, i=141),
+    /// which this file later replayed at (7,2,156); with
     /// deposits and borrows from 1,000 BZPX up those coordinates draw another walk.
     /// Two stakers, one exit inside a breached emergency: the loss was injected before the
     /// emergency opened, so the exit found the backing the emergency opened with, paid its scaled
@@ -278,7 +277,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
     /// diff is the H-05 haircut of that exit, payout - mulDiv(payout, pot, eCorr), wei for wei.
     /// By hand: 8M each, a pot of 4M against an equity of 16M, so the exit is paid 8M * 4 / 16 = 2M
     /// and the haircut is 6M, whichever of the two leaves.
-    function test_RD_conserveDiff_constructedBook_noneOf384WalksReachesIt_isTheHaircutOfOneExitAgainstABreachedPot() public {
+    function test_RD_conserveDiff_constructedBook_isTheHaircutOfOneExitAgainstABreachedPot() public {
         _fresh(7, 2);
         assertEq(nActors, 2, "two stakers drawn");
         assertEq(staking.totalStaked(), 0, "setup: the book opens empty");

@@ -236,7 +236,10 @@ contract MonteCarloWalkTest is Test {
         vm.roll(vm.getBlockNumber() + 11);
         return true;
     }
-    /// Every debt is paid, everyone leaves in full, and one wallet leaves dust behind.
+    /// Every debt is paid, everyone leaves in full, and one wallet leaves dust behind. A repayment that
+    /// closes a debt stamps the block, and `withdraw` waits 10 blocks after it: so all pay first, eleven
+    /// blocks pass on the same clock (the whole exit is one settled window), and then they leave. True
+    /// when any call landed, because the first one to land settles the window.
     function _drain() internal returns (bool any) {
         uint256 kind = _rnd() % 3;
         uint256 dust = kind == 0 ? 1 : (kind == 1 ? _uni(2, 1e6) : _uni(1e18, MINW - 1));
@@ -245,6 +248,10 @@ contract MonteCarloWalkTest is Test {
             address who = actors[(first + q) % nActors];
             (, uint256 debt,,,,,,,,,,,,) = staking.getUserInfo(who);
             if (debt != 0) { vm.prank(who); try staking.repay(debt) { any = true; } catch {} }
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        for (uint256 q = 0; q < nActors; q++) {
+            address who = actors[(first + q) % nActors];
             (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(who);
             if (st <= dust) continue;
             vm.prank(who);
@@ -522,9 +529,11 @@ contract MonteCarloWalkTest is Test {
         }
         console2.log(string.concat("T\t", vm.toString(totalActions), "\t", vm.toString(fails)));
         console2.log(string.concat("W\t", vm.toString(dustWindows), "\t", vm.toString(exitWindows)));
-        if (!replay) assertGt(dustWindows, 0, "vacuous run: no window was settled below the minimum emission weight");
-        // the in-suite run (first batch) and every campaign-sized one; three sequences of another batch may draw none
+        // a run too short to be sure of one, such as MC_SEQS=1 MC_ACTIONS=1, asserts no coverage
         if (!replay && _actions() >= 160 && (seqs >= 24 || (first == 0 && seqs >= 3)))
+            assertGt(dustWindows, 0, "vacuous run: no window was settled below the minimum emission weight");
+        // every run that starts at the first batch. Another batch may draw none on its own, so over the 16 batches the total is checked, by report.mjs
+        if (!replay && _actions() >= 160 && first == 0 && seqs >= 3)
             assertGt(exitWindows, 0, "vacuous run: no window was settled over the dust of a collective exit");
         assertEq(fails, 0, "Monte Carlo walk: pre-registered invariant violated (see F lines)");
     }

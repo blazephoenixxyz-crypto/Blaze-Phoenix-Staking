@@ -255,7 +255,9 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   is 2,000 BZPX plus three times the debt. Near the limit of 15,000,000 BZPX per wallet, a distance
   below 1,000 cannot be used: a deposit of that distance is refused with `Staking__BelowMinimum` and
   one of 1,000 with `Staking__CapExceeded`, although `remainingStakeCapacity` publishes the distance as
-  it is. `maxBorrowOf` publishes a room below 1,000 as 0. A borrower with less than 1,000 BZPX free uses
+  it is. `maxBorrowOf` publishes a room below 1,000 as 0. It rounds the room under the 75 % ceiling
+  down, and `borrow` floors the ratio it compares, so in the last few wei `borrow` may accept slightly
+  more than `maxBorrowOf` publishes, never less. A borrower with less than 1,000 BZPX free uses
   `repay`: while the debt is at most the stake plus the amount paid, it raises `healthFactor` at least
   as much as the same amount of stake would. The minimum bounds the call and not the balance: a partial
   `withdraw`, interest or a liquidation can leave a stake below it, and that stake can still be

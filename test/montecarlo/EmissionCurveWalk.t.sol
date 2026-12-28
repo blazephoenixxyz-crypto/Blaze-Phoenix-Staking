@@ -490,7 +490,9 @@ contract EmissionCurveWalkTest is Base {
                 "ECW-SPLIT\t", vm.toString(k), "\t", vm.toString(worstSplit), "\t", vm.toString(worstSplitJ), "\t", vm.toString(worstSplitI)));
         }
         console2.log(string.concat("ECW-DUST\t", vm.toString(nDust), "\t", vm.toString(nExitDust)));
-        assertGt(nDust, 0, "vacuous run: no window was settled below the minimum emission weight");
+        // a run too short to be sure of one, such as ECW_SEQS=1 ECW_ACTIONS=1, asserts no coverage
+        if ((seqs >= 24 && actions >= 160) || (first == 0 && seqs >= 3 && actions >= 60))
+            assertGt(nDust, 0, "vacuous run: no window was settled below the minimum emission weight");
         // three short sequences may draw no exit that lands; the test below covers the in-suite run
         if (seqs >= 24 && actions >= 160) assertGt(nExitDust, 0, "vacuous run: no window was settled over the dust of a drawn exit");
     }

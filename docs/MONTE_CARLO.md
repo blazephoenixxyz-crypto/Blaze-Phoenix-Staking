@@ -97,15 +97,15 @@ cap = 15,000,000 BZPX). The mixture is the same: one in five, two in five, two i
 | borrow amount (wei) | 0, MIN-1, max-1, max, max+1 (max = the contract's own quote, or MIN if that is lower) | MIN..max | MIN..max |
 
 - A 19th action, a collective exit: when the last lock ends within 120 days, time passes to 11 blocks
-  after its end, debts are paid, everyone leaves, and one wallet keeps dust: 1 wei, 2..1e6 wei, or
+  after its end, debts are paid, 11 more blocks pass, everyone leaves, and one wallet keeps dust: 1 wei, 2..1e6 wei, or
   1 BZPX to one wei below MIN, one third each. Otherwise, and while the contract is paused, in
   emergency or short of an injected loss, it is an ordinary withdraw.
 - The dust stakers of a whale-versus-dust sequence deposit MIN and withdraw all but the dust. Two in
   five of the other sequences open with the whole book on dust, paid over two windows before the
   first drawn action.
 - The windows settled over the dust of a collective exit are counted apart from those of an opening.
-  The in-suite run of the first batch, and every run of 24 sequences or more, assert at least one
-  (at 160 actions or more).
+  A run that starts at the first batch asserts at least one (at 160 actions or more). Another batch
+  may draw none on its own, so for the 16 batches `report.mjs` checks the total and fails on zero.
 - Half of the borrows drawn for a wallet without room for MIN go to the next wallet that has it.
 
 The results measured on tree `541b97b` belong to the earlier draws. The same seeds now draw other
