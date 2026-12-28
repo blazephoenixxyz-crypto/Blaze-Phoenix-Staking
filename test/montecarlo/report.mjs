@@ -56,7 +56,8 @@ const batches = [...new Set(Q.map(q => q.k))].sort((a, b) => a - b);
 const perBatch = Math.max(...batches.map(k => Q.filter(q => q.k === k).length), ...Q.map(q => q.j + 1));   // MC_SEQS of the run; a filtered replay still reaches its j
 const actionsPer = [...bounds][0];                                                 // MC_ACTIONS of the run, one per log (checked above)
 // Coverage of the whole campaign: one batch may draw no window over the dust of a collective exit, 16 may not.
-if (batches.length >= 16 && !(exitWindows > 0)) { console.error("vacuous campaign: no window was settled over the dust of a collective exit in any batch"); process.exit(1); }
+// The size is the one the walk itself asks for; a shorter campaign asserts no coverage.
+if (batches.length >= 16 && perBatch >= 24 && actionsPer >= 160 && !(exitWindows > 0)) { console.error("vacuous campaign: no window was settled over the dust of a collective exit in any batch"); process.exit(1); }
 const actors = dist(Q, "n"), spans = dist(Q, "span");
 const settledTotal = Q.reduce((a, q) => a + q.settled, 0);
 const seedsTable = batches.map(k => {
