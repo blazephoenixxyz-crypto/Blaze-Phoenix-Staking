@@ -90,8 +90,8 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
 - **`effectiveStakeOf` reads stored state.** It returns net stake as last written and does not
   project interest accrued since the position was last touched; `maxBorrowOf` is the projected
   limit that `borrow` accepts, and it reads 0 while `borrow` is closed (paused, in an
-  emergency, or under a hard breach). It does not model the maintenance sweep that `borrow`
-  runs first (`_autoMaintain`, LOSS-FIRST): when that sweep books another position's loss and
+  emergency, or under a hard breach) or the room is below the 1,000 BZPX a borrow must move. It
+  does not model the maintenance sweep that `borrow` runs first (`_autoMaintain`, LOSS-FIRST): when that sweep books another position's loss and
   leaves the book short, a `borrow` in the same block reverts with `Staking__InvariantBreached`
   although `maxBorrowOf` read a positive amount. `utilizationRate`, `currentInterestRateBps` and
   `getGlobalStats` read the book's totals the same way: as last written, without the interest
@@ -236,19 +236,33 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   The runtime grows by 22 bytes. No form that reads the same answer costs less.
   Documented in `src/BlazePhoenixStaking.sol` (`_owed`) and
   `test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol`.
-- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse only a zero amount, and a
+- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse less than 1,000 BZPX, but a
   partial `repay` can leave one wei of debt, so a wallet can hold a position in the borrower
   registry with dust. The rotating borrower window then has more entries to pass before it returns
   to a given borrower. What dust can cost others is bounded by the window budget, not by the
   registry: the budget grows by one entry per 50 registered and stops at 10, so a registry past
-  450 entries adds no work to any transaction, and every transaction still completes. Reaching
-  that point takes one deposit and one borrow per wallet, paid in gas by the wallet that opens
-  it, and `liquidate` stays open to anyone, so the window is never the only path to an
-  underwater borrower. A minimum amount anchored to capital does not change that cost: the stake
-  that earns one wei per second on a book weighing the whole programme is
-  `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9 BZPX, and a floor on the borrow
-  amount alone is undone by a partial repay. Documented in
+  450 entries adds no work to any transaction, and every transaction still completes. Each entry
+  takes a stake of at least 2,000 BZPX when it borrows (a borrow moves at least 1,000 and at most
+  half of a stake without debt), `withdraw` refuses that stake while the wei is owed, and
+  `liquidate` stays open to anyone, so the window is never the only path to an underwater borrower.
+  A minimum anchored to emission instead would not bind: the stake that earns one wei per second on
+  a book weighing the whole programme is `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9
+  BZPX. Documented in
   `test/hardening/DustBorrowerRegistry.t.sol`.
+- **A deposit, a top-up or a borrow moves at least 1,000 BZPX; `repay` and `withdraw` take any amount
+  above zero.** With less than 2,000 BZPX of stake a wallet cannot borrow: the least a borrow moves is
+  1,000 and the LTV limit is 50 %. With a debt already open the smallest stake that can borrow again
+  is 2,000 BZPX plus three times the debt. Near the limit of 15,000,000 BZPX per wallet, a distance
+  below 1,000 cannot be used: a deposit of that distance is refused with `Staking__BelowMinimum` and
+  one of 1,000 with `Staking__CapExceeded`, although `remainingStakeCapacity` publishes the distance as
+  it is. `maxBorrowOf` publishes a room below 1,000 as 0. It rounds the room under the 75 % ceiling
+  down, and `borrow` floors the ratio it compares, so in the last few wei `borrow` may accept slightly
+  more than `maxBorrowOf` publishes, never less. A borrower with less than 1,000 BZPX free uses
+  `repay`: while the debt is at most the stake plus the amount paid, it raises `healthFactor` at least
+  as much as the same amount of stake would. The minimum bounds the call and not the balance: a partial
+  `withdraw`, interest or a liquidation can leave a stake below it, and that stake can still be
+  withdrawn. Documented in `src/BlazePhoenixStaking.sol` (`MIN_ACTION_AMOUNT`),
+  `test/fix1125/MinimumActionAmount.t.sol` and `test/attack/MinimumActionAttack.t.sol`.
 - **BZPX sent straight to the staking address is lost to the protocol.** The tokens live in the
   custody cells, and `backing()` counts the live cells only. A plain ERC-20 `transfer` to the
   staking address raises neither `backing()` nor `owed()`, covers no loss, and no door moves it
@@ -293,9 +307,10 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   this repository pins it yet.
 - **If BZPX transfers stop, debt cannot be repaid and its interest runs until an emergency is
   declared.** `deposit`, `repay` and `fundEmission` refuse with `Staking__TransferFailed`.
-  `claimRewards` and `withdraw` go through: what they owe is set aside for the wallet to the wei, and
-  a second call pays it once transfers work again. The guardian's `declareEmergency` stops the
-  interest. Tested on the live token in `test/fork/BzpxFrozenAndTranches.fork.t.sol`.
+  `claimRewards` and `withdraw` go through: what they owe is set aside for the wallet to the wei.
+  Once transfers work again `claimRewards` pays it, also to a wallet with nothing staked any more;
+  while an emergency is active it is `emergencyWithdraw` that pays it. The guardian's
+  `declareEmergency` stops the interest. Tested on the live token in `test/fork/BzpxFrozenAndTranches.fork.t.sol`.
 
 ## Out of scope
 

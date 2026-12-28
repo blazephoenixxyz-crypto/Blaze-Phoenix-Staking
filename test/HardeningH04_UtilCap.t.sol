@@ -77,7 +77,7 @@ contract HardeningH04UtilCapTest is Test {
         vm.warp(1_900_000_000);
         token = new MockERC20H04();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         _fund(admin); _fund(alice); _fund(bob); _fund(carol); _fund(keeper);
     }
 
@@ -154,7 +154,7 @@ contract HardeningH04UtilCapTest is Test {
         // Ordering: a caller with no LTV headroom is refused on LTV, never reaching the cap.
         vm.prank(bob);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
 
         // (b) One token past the ceiling: LTV passes, the aggregate cap must catch it.
         vm.prank(alice);
@@ -167,14 +167,23 @@ contract HardeningH04UtilCapTest is Test {
         assertLe(_util(), UTIL_CAP_WAD, "at the cap, not beyond it");
         assertTrue(staking.isTrackedBorrower(alice));
 
-        // From here even one more token is refused, whoever asks with LTV headroom.
+        // From here even the smallest borrow is refused, whoever asks with LTV headroom.
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__UtilTooHigh.selector);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
+
+        // One token of resolution on the standing book: one minimum borrow below the ceiling,
+        // one token too many is refused and the minimum lands exactly on it again.
+        vm.prank(alice); staking.repay(1_000e18);
+        vm.prank(alice);
+        vm.expectRevert(BlazePhoenixStaking.Staking__UtilTooHigh.selector);
+        staking.borrow(1_001e18);
+        vm.prank(alice); staking.borrow(1_000e18);
+        assertEq(staking.totalDebt(), maxDebt, "back on the 0.75 ceiling exactly");
 
         // AGGREGATE, not per-user: bob's repay reopens headroom and the same borrow passes.
         vm.prank(bob);  staking.repay(50_000e18);
-        vm.prank(alice); staking.borrow(1e18);
+        vm.prank(alice); staking.borrow(1_001e18);
         assertLe(_util(), UTIL_CAP_WAD);
         assertTrue(staking.isSolvent());
         assertEq(staking.auditInvariants() & 1, 0);
@@ -186,21 +195,21 @@ contract HardeningH04UtilCapTest is Test {
     // only come from Staking__LTVExceeded.
     // ─────────────────────────────────────────────────────────────────────────────────────
     function test_H04_PerUserLtvStillBinds() public {
-        vm.prank(alice); staking.deposit(1000e18, 365);
+        vm.prank(alice); staking.deposit(1_000_000e18, 365);
         vm.roll(block.number + 2);
 
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        staking.borrow(501e18);
+        staking.borrow(501_000e18);
 
-        vm.prank(alice); staking.borrow(500e18);               // single-shot max LTV still fine
-        assertEq(staking.totalDebt(), 500e18);
+        vm.prank(alice); staking.borrow(500_000e18);               // single-shot max LTV still fine
+        assertEq(staking.totalDebt(), 500_000e18);
         assertTrue(staking.isTrackedBorrower(alice));
 
-        // Second bite: effective stake is now 500, cap 250, debt already 500 — LTV refuses.
+        // Second bite: effective stake is now 500_000, cap 250_000, debt already 500_000 — LTV refuses.
         // Util would be 50.1%, far under 0.75, so this cannot be the aggregate cap talking.
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LTVExceeded.selector);
-        staking.borrow(1e18);
+        staking.borrow(1_000e18);
     }
 }

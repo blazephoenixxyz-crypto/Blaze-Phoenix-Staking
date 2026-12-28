@@ -79,6 +79,16 @@ contract TwinHandler is Test {
     uint256 internal earned;                        // bonuses the wallet that leaves was paid by its own sweeps
     uint256 public settled;
     uint256 public ratioMax;
+    uint256 public dustWindows;                     // settled windows over a book with 0 < weight < 1_000e18 and emission left
+    uint256 public dustSeasons;                     // times everybody left and one wallet kept a remainder
+    uint256 public seasonWindows;                   // of those, the ones a collective exit of the walk itself opened
+    bool internal bySeason;                         // the dust standing now was left by the walk, from a book at or over the least
+    bool internal walks;                            // the opening is over
+    uint256 internal steps;
+    uint256 internal constant FIRST_SEASON = 20;
+    bool internal wasDust;
+    bool internal seeks;                            // a deposit or a loan the drawn wallet has no room for goes to the next one
+    uint256 internal clockThen;
 
     constructor(uint256 horizon_, uint256 longest_) {
         start = vm.getBlockTimestamp(); horizon = horizon_; longest = longest_;
@@ -109,7 +119,7 @@ contract TwinHandler is Test {
         vm.prank(who); (ok, r0) = address(s[0]).call(data);
         vm.prank(who); (ok1, r1) = address(s[1]).call(data);
         if (ok != ok1 || keccak256(r0) != keccak256(r1)) _break("a push changed what a door answers");
-        if (ok) ++settled;
+        if (ok) { ++settled; _noteDust(); }
         for (uint256 k; k < 2; ++k) if (_word(k, 2) > liveMax) liveMax = _word(k, 2);
         if (_word(1, 5) != 0) ++parkedSeen;
         _watch();
@@ -121,6 +131,15 @@ contract TwinHandler is Test {
             if (1e18 - h > ratioMax) ratioMax = 1e18 - h;
         }
     }
+    /// After every call that settled: did it close a window that was open in dust, and is one open now?
+    function _noteDust() internal {
+        uint256 clock = s[0].lastRewardTime();
+        if (wasDust && clock > clockThen) { ++dustWindows; if (bySeason) ++seasonWindows; }
+        uint256 w = s[0].totalBoostedEffective();
+        if (w == 0 || w >= LEAST) bySeason = false;
+        wasDust = w != 0 && w < LEAST && s[0].rewardReserve() != 0 && !s[0].emergencyMode();
+        clockThen = clock;
+    }
     function _break(string memory why) internal { if (bytes(broken).length == 0) broken = why; }
     function _word(uint256 k, uint256 off) internal view returns (uint256) { return uint256(vm.load(address(s[k]), bytes32(BOOK + off))); }
     function parked(uint256 k, address who) public view returns (uint256) {
@@ -128,6 +147,15 @@ contract TwinHandler is Test {
     }
     function cell(uint256 k, uint256 i) public view returns (address) { return vm.computeCreate2Address(bytes32(i), cellHash[k], address(s[k])); }
     function userCount() external view returns (uint256) { return users.length; }
+    uint256 internal constant LEAST = 1_000e18;      // the least a deposit or a loan may be
+    /// Under the least, both deployments refuse, and for that reason: a pause or an emergency answers before it.
+    function _refusesLess(address who, bytes memory data) internal {
+        if (s[0].paused() || s[0].emergencyMode()) return;
+        for (uint256 k; k < 2; ++k) {
+            vm.prank(who); (bool ok, bytes memory r) = address(s[k]).call(data);
+            if (ok || bytes4(r) != BlazePhoenixStaking.Staking__BelowMinimum.selector) _break("a door took less than the least, or refused it for another reason");
+        }
+    }
     function _user(uint256 x) internal view returns (address) { return users[x % users.length]; }
     /// The supply never moves: what a walker needs comes out of the sink, over the cap if it has to.
     function _give(uint256 k, address to, uint256 a) internal {
@@ -137,44 +165,115 @@ contract TwinHandler is Test {
 
     // ── the doors ───────────────────────────────────────────────────────────────────────────────
     function deposit(uint256 x, uint256 amt, uint256 d) external {
+        _step(x);
         address u = _user(x);
+        _refusesLess(u, abi.encodeCall(BlazePhoenixStaking.deposit, ((amt >> 8) % LEAST, 90)));
         uint256 room = s[0].remainingStakeCapacity(u);
-        if (room == 0) return;
-        uint256 a = amt % 5 == 0 ? 1 : amt % 5 == 1 ? room : amt % 5 == 2 ? _min(room, 1e10) : 1 + (amt >> 8) % room;
+        for (uint256 i = 1; seeks && room < LEAST && i < users.length; ++i) { u = _user(x % users.length + i); room = s[0].remainingStakeCapacity(u); }
+        if (room < LEAST) return;
+        uint256 a = amt % 5 == 0 ? LEAST : amt % 5 == 1 ? room : amt % 5 == 2 ? _min(room, 1e10) : 1 + (amt >> 8) % room;
+        if (a < LEAST) a = LEAST;                    // the smallest a door takes; dust is reached by leaving, below
         uint256 most = s[0].maxLockDaysAvailable();
-        d = d % 3 == 0 ? 90 : d % 3 == 1 ? most : 90 + (d >> 8) % (most > 90 ? most - 89 : 1);
+        d = d % 3 == 0 || _short() ? 90 : d % 3 == 1 ? most : 90 + (d >> 8) % (most > 90 ? most - 89 : 1);
         _mint(u, a);
         if (_both(u, abi.encodeCall(BlazePhoenixStaking.deposit, (a, d)))) principal[u] += a;
     }
     function borrow(uint256 x, uint256 amt) external {
+        _step(x);
         address u = _user(x);
+        _refusesLess(u, abi.encodeCall(BlazePhoenixStaking.borrow, ((amt >> 8) % LEAST)));
         uint256 m = s[0].maxBorrowOf(u);
+        for (uint256 i = 1; seeks && m == 0 && i < users.length; ++i) { u = _user(x % users.length + i); m = s[0].maxBorrowOf(u); }   // whoever can owe
         if (m == 0) return;
-        if (_both(u, abi.encodeCall(BlazePhoenixStaking.borrow, (amt % 3 == 0 ? m : amt % 3 == 1 ? 1 : 1 + (amt >> 8) % m)))) everBorrowed[u] = true;
+        uint256 a = amt % 3 == 0 ? m : amt % 3 == 1 ? LEAST : 1 + (amt >> 8) % m;
+        if (a < LEAST) a = LEAST;
+        if (_both(u, abi.encodeCall(BlazePhoenixStaking.borrow, (a)))) everBorrowed[u] = true;
     }
     function repay(uint256 x, uint256 amt) external {
+        _step(x);
         address u = _user(x);
         (, uint256 debt,,,,,,,,,,,,) = s[0].getUserInfo(u);
         if (debt == 0) return;
-        uint256 a = amt % 3 == 0 ? debt : 1 + (amt >> 8) % debt;
+        uint256 a = amt % 3 == 0 ? debt : amt % 3 == 1 && debt > 1 ? debt - 1 : 1 + (amt >> 8) % debt;     // whole, all but one wei, any
         _mint(u, a);
         _both(u, abi.encodeCall(BlazePhoenixStaking.repay, (a)));
     }
     function withdraw(uint256 x, uint256 amt) external {
+        _step(x);
         address u = _user(x);
         (uint256 st,,,,,,,,,,,,,) = s[0].getUserInfo(u);
         if (st == 0) return;
-        uint256 a = amt % 3 == 0 ? st : 1 + (amt >> 8) % st;
+        uint256 a = amt % 3 == 0 ? st : amt % 3 == 1 && st > 1 ? st - 1 : 1 + (amt >> 8) % st;
         if (_both(u, abi.encodeCall(BlazePhoenixStaking.withdraw, (a)))) principal[u] -= _min(principal[u], a);
     }
-    function claimRewards(uint256 x) external { _both(_user(x), abi.encodeCall(BlazePhoenixStaking.claimRewards, ())); }
+    /// Everybody repays and leaves, and one wallet keeps a remainder: the book under the minimum emission
+    /// weight, where no deposit lands by itself. The weight is the total, so the exit is collective. Only when
+    /// the last lock ends within 120 days: a longer wait would eat the clock the deposits need.
+    function leaveDust(uint256 seed) external { _leaveDust(seed); }
+    /// The recorded walks of the long tail name their wallets, so only the campaigns that ask for it seek.
+    function seekRoom() external { seeks = true; }
+    /// From here on what settles in dust is the walk's: the opening it was handed does not count.
+    function ownSeasons() external { walks = true; }
+    /// Until the walk has had a season of its own, every lock is the shortest, so that everybody can leave.
+    function _short() internal view returns (bool) { return walks && seasonWindows == 0; }
+    /// Called first by the doors the fuzzer drives: from the twentieth step on, a walk without a season of its own
+    /// tries for one at every step. Never from `fund`, which an emergency calls too.
+    function _step(uint256 seed) internal {
+        if (walks && ++steps >= FIRST_SEASON && seasonWindows == 0) _leaveDust(uint256(keccak256(abi.encode(seed, steps))) | 1);
+    }
+    function _leaveDust(uint256 seed) internal {
+        if (seed % 2 == 0) return;
+        address keeps = _user(seed >> 8);
+        uint256 last = vm.getBlockTimestamp();
+        uint256 limit = last + 120 days;
+        (uint256 st, uint256 debt,,,,,,,,,,,,) = s[0].getUserInfo(keeps);
+        if (st == 0) last += 90 days;
+        for (uint256 i; i < users.length; ++i) {
+            (, uint256 un,,) = s[0].lockInfoOf(users[i]);
+            if (un > last) last = un;
+        }
+        if (last > limit || last + 1 > start + horizon) return;
+        if (st == 0) {
+            _mint(keeps, LEAST);
+            if (!_both(keeps, abi.encodeCall(BlazePhoenixStaking.deposit, (LEAST, 90)))) return;
+            principal[keeps] += LEAST;
+        }
+        _pass(last + 1 - vm.getBlockTimestamp());
+        vm.roll(vm.getBlockNumber() + 11);
+        for (uint256 i; i < users.length; ++i) {
+            (, debt,,,,,,,,,,,,) = s[0].getUserInfo(users[i]);
+            if (debt == 0) continue;
+            _mint(users[i], debt);
+            _both(users[i], abi.encodeCall(BlazePhoenixStaking.repay, (type(uint256).max)));
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        bool whole = walks && s[0].totalBoostedEffective() >= LEAST;
+        uint256 r = seed >> 16;
+        uint256 keep = r % 4 == 0 ? 1 : r % 4 == 1 ? 1 + (r >> 8) % 1e10 : r % 4 == 2 ? 1 + (r >> 8) % 500e18 : 999e18;
+        for (uint256 i; i < users.length; ++i) {
+            address u = users[i];
+            (st,,,,,,,,,,,,,) = s[0].getUserInfo(u);
+            uint256 left = u == keeps ? keep : 0;
+            if (st > left && _both(u, abi.encodeCall(BlazePhoenixStaking.withdraw, (st - left)))) principal[u] -= _min(principal[u], st - left);
+        }
+        if (!wasDust) return;                       // a booked loss held a door, or the reserve is spent
+        ++dustSeasons;
+        if (whole) bySeason = true;
+        for (uint256 i; i < 8 + (r >> 4) % 12; ++i) {
+            _pass(1 hours + (r >> (16 + 8 * i)) % 1 days);
+            if ((r >> (i + 8)) % 2 == 0) _both(keeps, abi.encodeCall(BlazePhoenixStaking.claimRewards, ()));
+            else _both(keeps, abi.encodeCall(BlazePhoenixStaking.lock, (90)));
+        }
+        _pass(1 days);                              // the next call that settles closes a window in dust
+    }
+    function claimRewards(uint256 x) external { _step(x); _both(_user(x), abi.encodeCall(BlazePhoenixStaking.claimRewards, ())); }
     function claimPureYield(uint256 x) external { _both(_user(x), abi.encodeCall(BlazePhoenixStaking.claimPureYield, ())); }
-    function lock(uint256 x, uint256 d) external { _both(_user(x), abi.encodeCall(BlazePhoenixStaking.lock, (90 + d % 2466))); }
+    function lock(uint256 x, uint256 d) external { _step(x); _both(_user(x), abi.encodeCall(BlazePhoenixStaking.lock, (_short() ? 90 : 90 + d % 2466))); }
     function poke(uint256 x, uint256 y) external {
         if (y % 2 == 0) { _both(_user(x), abi.encodeCall(BlazePhoenixStaking.pokeExpiredLock, (_user(y >> 8)))); return; }
         _both(_user(x), abi.encodeCall(BlazePhoenixStaking.pokeExpiredLocks, (users)));
     }
-    function liquidate(uint256 x, uint256 y) external { _both(_user(x), abi.encodeCall(BlazePhoenixStaking.liquidate, (_user(y)))); }
+    function liquidate(uint256 x, uint256 y) external { _step(x); _both(_user(x), abi.encodeCall(BlazePhoenixStaking.liquidate, (_user(y)))); }
     function fund(uint256 a) public {
         a = _min(a % 25_000_001e18, 135_000_000e18 - s[0].totalEmissionFunded());
         if (a == 0) return;
@@ -207,21 +306,31 @@ contract TwinHandler is Test {
         require(vm.getBlockTimestamp() == now_ + d, "setup: the clock did not move");
         return d;
     }
+    /// Where the doors that move the clock stop. A walk still without a season of its own keeps the last 120
+    /// days for it: the longest wait `_leaveDust` accepts, so no draw of silences can leave it without one.
+    function _last() internal view returns (uint256 end) {
+        end = start + horizon;
+        if (_short() && horizon > 120 days) end -= 120 days;
+        if (end < vm.getBlockTimestamp()) end = vm.getBlockTimestamp();
+    }
     /// Blocks of 0.2 s: the clock moves one second in five blocks.
     function tick(uint256 blocks) external {
+        _step(blocks);
         blocks = 1 + blocks % 30;
         fifth += blocks;
-        vm.warp(vm.getBlockTimestamp() + fifth / 5); vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(_min(vm.getBlockTimestamp() + fifth / 5, _last()));
+        vm.roll(vm.getBlockNumber() + blocks);
         fifth %= 5;
     }
     function silence(uint256 d) external {
-        d = _pass(d % longest);
+        _step(d);
+        d = _pass(_min(d % longest, _last() - vm.getBlockTimestamp()));
         if (d > silenceMax) silenceMax = d;
         _watch();
     }
     function longPause(uint256 d, uint256 x) external {
         _both(GUARDIAN, abi.encodeCall(BlazePhoenixStaking.pause, ()));
-        d = _pass(d % 200 days);
+        d = _pass(_min(d % 200 days, _last() - vm.getBlockTimestamp()));
         if (d > pauseMax) pauseMax = d;
         _both(_user(x), abi.encodeCall(BlazePhoenixStaking.claimRewards, ()));    // the exits stay open
         _both(ADMIN, abi.encodeCall(BlazePhoenixStaking.unpause, ()));
@@ -324,7 +433,20 @@ contract TwinHandler is Test {
         _claim(u, debts);
         (uint256 st,,,,,,,,,,,,,) = s[1].getUserInfo(u);
         if (!everBorrowed[u] && st != principal[u]) return ("a wallet that never borrowed does not have its principal", 0);
-        if (st == 0) return (_off("a claim", _has(u) + _quoted(u), had + earned), 0);
+        if (st == 0) {
+            // Nothing staked: the claim above is the whole exit, and what it was quoted has to be in hand, not quoted still.
+            for (uint256 k; _quoted(u) != 0 && k < users.length; ++k) {
+                uint256 loss = s[1].totalBadDebt();
+                if (loss == 0) break;
+                vm.startPrank(SINK); t[1].approve(address(s[1]), loss);
+                (bool paid, ) = address(s[1]).call(abi.encodeCall(BlazePhoenixStaking.absorbBadDebt, (loss))); vm.stopPrank();
+                if (!paid) return ("the booked loss cannot be paid", how);
+                how |= PAID;
+                _claim(u, debts);
+            }
+            if (_quoted(u) != 0) return ("a claim is still owed to a wallet with nothing staked", how);
+            return (_off("a claim", _has(u), had + earned), how);
+        }
         (bool ok, bool deferred) = _leave(u, st, debts);
         if (!ok) { how = AGAIN; _claim(u, debts); (ok, deferred) = _leave(u, st, debts); }
         // A booked loss shuts this door for everybody (docs/KNOWN_ISSUES.md). Nothing else may, and paying
@@ -399,6 +521,21 @@ abstract contract TwinCampaign is Test {
         targetContract(address(h));
         targetSelector(FuzzSelector({addr: address(h), selectors: f}));
     }
+    /// The walk opens in dust and the fuzzer may bring it back there; the windows the opening settled do not count.
+    uint256 internal opening;
+    function _opensInDust() internal {
+        bytes4[] memory f = new bytes4[](1); f[0] = h.leaveDust.selector;
+        targetSelector(FuzzSelector({addr: address(h), selectors: f}));
+        h.seekRoom();
+        h.leaveDust(1);
+        opening = h.dustWindows();
+        h.ownSeasons();
+        assertEq(h.dustSeasons(), 1, "setup: the walk opens under the minimum emission weight");
+    }
+    function _wentThroughDust() internal view {
+        assertGt(h.seasonWindows(), 0, "vacuous run: no window settled under the minimum emission weight from the walk's own exit");
+        assertGe(h.dustWindows(), opening + h.seasonWindows(), "the windows of the walk are among those after the opening");
+    }
     function afterInvariant() public virtual {
         string memory why = h.probeExits();
         assertEq(why, "", "at the end of the walk");
@@ -412,7 +549,14 @@ contract TwinCustodyEightYearsTest is TwinCampaign {
     function setUp() public {
         vm.warp(1_900_000_000); vm.roll(50_000_000);
         h = new TwinHandler(8 * 365 days, 400 days);
-        _target();
+        _target(); _opensInDust();
+    }
+    function afterInvariant() public override { _wentThroughDust(); super.afterInvariant(); }
+    /// The longest silences first, more than the eight years hold: the walk still has its own season.
+    function test_SilencesThatFillTheYearsLeaveRoomForTheSeason() public {
+        for (uint256 i; i < 12; ++i) h.silence(400 days - 1);
+        for (uint256 i; i < 40 && h.seasonWindows() == 0; ++i) h.tick(i);
+        _wentThroughDust();
     }
     /// forge-config: default.invariant.runs = 16
     /// forge-config: default.invariant.depth = 120
@@ -425,13 +569,19 @@ contract TwinCustodyEightYearsTest is TwinCampaign {
 /// Debts opened inside the programme and left alone for twenty-five years after it; the walk goes on to the
 /// hundredth: liquidations happen here, and nowhere inside the eight years.
 abstract contract LongTail is TwinCampaign {
+    function _staked(uint256 i) private view returns (uint256 st) { (st,,,,,,,,,,,,,) = h.s(1).getUserInfo(h.users(i)); }
+    function _owes(uint256 i) private view returns (bool) { (, uint256 debt,,,,,,,,,,,,) = h.s(1).getUserInfo(h.users(i)); return debt != 0; }
     function _tag() internal pure override returns (string memory) { return "BL"; }
     function setUp() public {
         vm.warp(1_900_000_000); vm.roll(50_000_000);
         h = new TwinHandler(108 * 365 days, 10 * 365 days);
         for (uint256 i; i < 6; ++i) h.deposit(i, 3 + 5 * (i + 1) * 1e25 * 256, 0);
         h.silence(5 * 365 days - 1);
+        h.withdraw(2, 1); h.withdraw(5, 1);          // two of the six keep one wei: their lock is long over and they owe nothing
+        assertEq(_staked(2), 1, "setup: one wei of stake"); assertEq(_staked(5), 1, "setup: and another");
         for (uint256 i; i < 4; ++i) h.borrow(i, i % 2 == 0 ? 0 : 2 + 3 * 256 * 7e23);
+        assertTrue(_owes(0) && _owes(1) && _owes(3), "setup: three loans are open");
+        assertFalse(_owes(2), "setup: one wei borrows nothing");
         h.silence(3 * 365 days + 1);
         assertEq(vm.getBlockTimestamp(), h.start() + 8 * 365 days, "setup: the programme has ended");
         h.silence(10 * 365 days - 1); h.silence(10 * 365 days - 1); h.silence(5 * 365 days);

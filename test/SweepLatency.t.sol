@@ -75,7 +75,7 @@ contract SweepLatencyTest is Test {
         vm.warp(1_900_000_000);
         tok = new MockTok();
         vm.prank(admin);
-        st = new BlazePhoenixStaking(address(tok), treasury);
+        st = new BlazePhoenixStaking(address(tok), treasury, type(uint256).max);
         tok.mint(admin, 200_000_000e18);
         vm.prank(admin); tok.approve(address(st), type(uint256).max);
         vm.prank(admin); st.fundEmission(50_000_000e18);

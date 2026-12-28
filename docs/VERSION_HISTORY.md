@@ -21,6 +21,25 @@ from v1 re-added.
 
 ---
 
+## A deposit or a borrow moves at least 1,000 BZPX (December 2026)
+
+Before any deployment and with `VERSION` unchanged. `deposit` (a new stake or a top-up) and `borrow`
+refuse an amount below 1,000 BZPX with a new error, `Staking__BelowMinimum`. Zero is one of those
+amounts: `deposit(0)` and `borrow(0)` reverted with `Staking__ZeroAmount` and now revert with
+`Staking__BelowMinimum`.
+
+- `repay`, `withdraw`, `lock`, `liquidate` and `emergencyWithdraw` have no minimum. `repay(0)` and
+  `withdraw(0)` still revert with `Staking__ZeroAmount`.
+- `maxBorrowOf`, and `maxBorrowAvailable` in `getUserInfo`, publish 0 when the room is below 1,000 BZPX.
+  `remainingStakeCapacity` still publishes the distance to the wallet limit as it is.
+- The minimum is a private constant, `MIN_ACTION_AMOUNT`. It bounds the call, not the balance: a
+  partial `repay` or `withdraw` can leave less.
+
+`docs/KNOWN_ISSUES.md` says what follows for a small stake and for a wallet near its limit. New:
+`test/fix1125/MinimumActionAmount.t.sol` (where the minimum is) and
+`test/attack/MinimumActionAttack.t.sol` (what it cannot be used for). Runtime: 24,573 bytes, 3 under
+the EIP-170 limit.
+
 ## The deploy script funds in tranches and names every role (December 2026)
 
 Before any deployment. This part changes no contract; the custody below does. BZPX lets an ordinary wallet hold 2.5 % of
@@ -64,9 +83,11 @@ most `cellCap`:
   (`type(uint256).max` for a token without one). `backing()` is the sum of the live cells, less what is
   set aside for a receiver or belongs to nobody.
 - A payment that the receiver's wallet cannot hold no longer refuses the exit. What fits is delivered
-  and the rest is kept in the receiver's name, to be collected with `claimRewards`.
+  and the rest is kept in the receiver's name, to be collected with `claimRewards`, or with
+  `emergencyWithdraw` while an emergency is active. The events of an exit give the whole amount;
+  `Parked` gives what is still kept for the receiver.
 - `MAX_STAKE_PER_WALLET` moves from 30,000,000 to 15,000,000 BZPX, below the token's limit, so that a
-  staker can always hold a whole position.
+  whole position fits in a wallet with that much room. In one with less, the rest is kept as above.
 - `tripBreaker` and `syncEquity` are `nonReentrant`: the book is never judged in the middle of a transfer.
 
 The emission, the interest and the liquidation rules do not change. `docs/KNOWN_ISSUES.md` says what a
