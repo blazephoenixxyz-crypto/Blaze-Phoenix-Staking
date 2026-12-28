@@ -15,7 +15,7 @@ empty and live), and after the reward debts were made to round up at the checkpo
 made to refresh the position's equity summand (`test/hardening/AttributionRefreshesEquity.t.sol`,
 with the campaign invariants in `test/InvariantsFullSurface.t.sol`), and after the batch poke and
 the direct seizure were made to book their caller's own loss before the bonus they pay (the
-LOSS-FIRST carrier tests in `test/hardening/MaintenanceBeforePayment.t.sol`), and after bit 4 of `auditInvariants` was made to read the boost bound that holds on every clock (`test/hardening/AuditBit4Clock.t.sol`), and after the deferred credit was pinned to its one quote (`test/hardening/DeferredPureYieldQuote.t.sol`), and after `syncEquity` was made to write off a position whose stake no longer exceeds its debt (`test/hardening/UnderwaterWriteOffUnblocksCancel.t.sol`), and after the reserve withdrawal was made to pay only revenue a position has already paid, holding back the interest debited from the book and not yet charged (`test/fix1130/ReserveLeavesOnlyOnceCollected.t.sol`). The counting rule below also counts
+LOSS-FIRST carrier tests in `test/hardening/MaintenanceBeforePayment.t.sol`), and after bit 4 of `auditInvariants` was made to read the boost bound that holds on every clock (`test/hardening/AuditBit4Clock.t.sol`), and after the deferred credit was pinned to its one quote (`test/hardening/DeferredPureYieldQuote.t.sol`), and after `syncEquity` was made to write off a position whose stake no longer exceeds its debt (`test/hardening/UnderwaterWriteOffUnblocksCancel.t.sol`), and after the reserve withdrawal was made to pay only revenue a position has already paid, holding back the interest debited from the book and not yet charged (`test/fix1130/ReserveLeavesOnlyOnceCollected.t.sol`), and after deposits and borrows were given a minimum of 1,000 BZPX and the emission reserve moved into custody cells (`test/fix1125/MinimumActionAmount.t.sol`, `test/deep/TwinCustody.invariant.t.sol`). The counting rule below also counts
 the report-only `check_*` specs; the script prints the totals (`tests counted: N in M files`), and
 counts move with every change, so measure them rather than trusting a number written here.
 Regenerate with:
@@ -70,7 +70,7 @@ zero is a fact about the suite and the place to look first.
 | S | seams / dispatch | reentrancy, hooks, callbacks, mocked calls | token transfers out |
 | G | guards | `expectRevert` | every refusal |
 | T | time / regime | `vm.warp`, `vm.roll`, `skip`, `rewind` | locks, emission, interest, block guards |
-| E | events | `expectEmit`, `recordLogs` | 21 `emit` sites in `src/` |
+| E | events | `expectEmit`, `recordLogs` | 23 `emit` sites in `src/` |
 | Y | switches | `pause`, `unpause`, breaker, emergency | pause and emergency regimes |
 | M | masking | `expectRevert(<X>.selector)` — the refusal is pinned to one selector | every refusal |
 | I | siblings / mirror | the test name states an agreement, a twin, a split or a mirror | parity pairs |
@@ -93,47 +93,42 @@ zero is a fact about the suite and the place to look first.
 
 | area | P | A | D | V | Q | S | G | T | E | Y | M | I | H | R | Z | K | W | O | X | C | N | U | L | J |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| deposit / top-up / lock | - | 74 | 111 | 79 | 50 | 10 | 75 | 340 | 54 | 110 | 58 | 37 | 4 | - | - | 34 | 50 | 62 | **0** | 190 | 111 | **0** | - | - |
-| withdraw | - | 1 | 6 | 8 | 6 | 3 | 16 | 37 | 4 | 10 | 14 | 5 | **0** | - | - | 9 | 4 | 5 | **0** | 19 | 7 | **0** | - | - |
-| borrow / repay | - | 45 | 71 | 64 | 22 | 8 | 41 | 231 | 37 | 95 | 25 | 23 | 3 | - | - | 13 | 48 | 32 | **0** | 117 | 84 | **0** | - | - |
-| interest | - | 10 | 15 | 13 | 6 | **0** | 7 | 44 | 5 | 21 | 4 | 2 | **0** | - | - | 2 | 12 | 12 | **0** | 18 | 25 | **0** | - | - |
-| emission / rewards | - | 40 | 103 | 61 | 49 | 9 | 46 | 257 | 34 | 70 | 39 | 30 | 2 | - | - | 52 | 35 | 58 | **0** | 199 | 92 | **0** | - | - |
-| pure yield | - | 10 | 12 | 12 | 7 | 2 | 8 | 45 | 6 | 18 | 5 | 6 | 1 | - | - | 5 | 6 | 11 | **0** | 25 | 34 | **0** | - | - |
-| liquidation | - | 3 | 9 | 6 | 3 | **0** | 11 | 33 | 7 | 13 | 7 | 3 | **0** | - | - | **0** | 3 | 2 | **0** | 14 | 14 | **0** | - | - |
-| maintenance windows | - | 9 | 12 | 7 | 3 | 2 | 6 | 30 | **0** | 14 | 6 | **0** | 1 | - | - | 1 | 7 | 5 | **0** | 12 | 6 | **0** | - | - |
-| lock sweep / poke | - | 65 | 33 | 19 | 6 | 2 | 21 | 97 | 13 | 29 | 18 | 14 | 2 | - | - | 9 | 8 | 24 | **0** | 43 | 22 | **0** | - | - |
-| emergency / breaker | - | 25 | 28 | 52 | 3 | 7 | 59 | 115 | 11 | 176 | 27 | 15 | 3 | - | - | 3 | 60 | 22 | **0** | 96 | 37 | **0** | - | - |
-| admin / reserves | - | 31 | 72 | 76 | 37 | 7 | 46 | 224 | 33 | 90 | 41 | 21 | 3 | - | - | 33 | 62 | 45 | **0** | 232 | 74 | **0** | - | - |
-| views / solvency | - | 33 | 54 | 55 | 25 | 11 | 40 | 188 | 21 | 79 | 33 | 18 | 2 | - | - | 15 | 43 | 32 | **0** | 107 | 71 | **0** | - | - |
+| deposit / top-up / lock | - | 74 | 322 | 104 | 74 | 21 | 106 | 394 | 55 | 119 | 80 | 40 | 4 | - | - | 44 | 55 | 107 | **0** | 203 | 132 | **0** | - | - |
+| withdraw | - | 9 | 80 | 24 | 26 | 7 | 27 | 88 | 4 | 22 | 24 | 10 | **0** | - | - | 12 | 10 | 30 | **0** | 46 | 25 | **0** | - | - |
+| borrow / repay | - | 48 | 171 | 80 | 33 | 13 | 57 | 260 | 38 | 103 | 37 | 26 | 3 | - | - | 16 | 49 | 53 | **0** | 119 | 100 | **0** | - | - |
+| interest | - | 12 | 25 | 21 | 10 | 2 | 9 | 52 | 5 | 25 | 6 | 5 | **0** | - | - | 2 | 14 | 19 | **0** | 20 | 31 | **0** | - | - |
+| emission / rewards | - | 45 | 225 | 106 | 69 | 18 | 67 | 305 | 35 | 90 | 53 | 39 | 2 | - | - | 70 | 44 | 78 | 1 | 221 | 123 | **0** | - | - |
+| pure yield | - | 14 | 32 | 26 | 14 | 7 | 10 | 60 | 6 | 28 | 7 | 8 | 1 | - | - | 5 | 9 | 18 | **0** | 29 | 49 | **0** | - | - |
+| liquidation | - | 3 | 23 | 12 | 7 | 2 | 14 | 40 | 8 | 15 | 10 | 3 | **0** | - | - | 2 | 5 | 3 | **0** | 15 | 20 | **0** | - | - |
+| maintenance windows | - | 11 | 26 | 10 | 4 | 3 | 8 | 34 | 1 | 17 | 8 | 2 | 1 | - | - | 1 | 7 | 5 | **0** | 12 | 10 | **0** | - | - |
+| lock sweep / poke | - | 71 | 67 | 24 | 9 | 3 | 23 | 108 | 13 | 33 | 20 | 16 | 2 | - | - | 9 | 9 | 28 | **0** | 45 | 29 | **0** | - | - |
+| emergency / breaker | - | 30 | 79 | 75 | 9 | 11 | 62 | 127 | 11 | 203 | 28 | 19 | 3 | - | - | 4 | 66 | 32 | **0** | 101 | 55 | **0** | - | - |
+| admin / reserves | - | 34 | 167 | 105 | 56 | 13 | 62 | 252 | 33 | 104 | 50 | 27 | 3 | - | - | 48 | 78 | 62 | 1 | 255 | 95 | **0** | - | - |
+| views / solvency | - | 50 | 292 | 107 | 60 | 25 | 100 | 311 | 27 | 111 | 80 | 37 | 4 | - | - | 38 | 53 | 89 | 1 | 174 | 120 | **0** | - | - |
 
-288 cells: 60 without object, 228 measured, **32 empty**.
+288 cells: 60 without object, 228 measured, **24 empty**.
 
 ## 5. Cells ordered empty-first
 
-### 5.1 Whole axes empty (24 cells)
+### 5.1 Axes empty or nearly empty (21 cells)
 
 | axis | cells | why it is empty | what fills it |
 |---|---|---|---|
-| X artefact | 12 / 12 | `DeployedSizeGateTest` is the only artefact test and names no area; the gate is global | per-area: none needed while the size gate is global; the axis stays a single global row |
+| X artefact | 9 / 12 | `DeployedSizeGateTest` names no area, the gate is global; the three filled cells come from launch and custody tests that read the code length of an address | per-area: none needed while the size gate is global |
 | U unmeasured | 12 / 12 | the only `check_` functions are the Halmos MathLib specs, which name no area | a report-only spec per area, if one is ever written |
 
-The events axis (E), empty at `cedd80d`, is now covered by `test/assurance/EventPayloads.t.sol`
-except in the maintenance-windows area.
+The events axis (E), empty at `cedd80d`, is now covered in every area.
 
-### 5.2 Area cells empty (8 cells) — the first places to look
+### 5.2 Area cells empty (3 cells) — the first places to look
 
 | cell | reading |
 |---|---|
-| S · interest, S · liquidation | no reentrancy / hook test in these areas (the maintenance windows and the lock sweep are reached by `test/attack/HookTokenReentrancy.t.sol`) |
-| I · maintenance windows | no parity- or mirror-named test |
 | H · withdraw, H · interest, H · liquidation | no test text records a fix commit or pre-fix state |
-| K · liquidation | no test varies the constructor or the emission window |
-| E · maintenance windows | no test watches `MaintenanceSwept` or the events a window emits |
 
 ### 5.3 Thinnest non-empty cells (count 1 and 2)
 
-- **1** (4): A·withdraw, H·pure yield, H·maintenance windows, K·maintenance windows
-- **2** (9): I·interest, K·interest, H·emission / rewards, S·pure yield, O·liquidation, S·maintenance windows, S·lock sweep / poke, H·lock sweep / poke, H·views / solvency
+- **1** (7): X·emission / rewards, H·pure yield, E·maintenance windows, H·maintenance windows, K·maintenance windows, X·admin / reserves, X·views / solvency
+- **2** (7): S·interest, K·interest, H·emission / rewards, S·liquidation, K·liquidation, I·maintenance windows, H·lock sweep / poke
 
 The full ordering (every count) is printed by the script.
 

@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice ERODED-EXIT. Oracle: in an emergency every open position can be closed by its own
 ///         exit, and once every exit has run and the recorded loss is recapitalised through
@@ -20,16 +21,16 @@ contract ErodedBorrowerEmergencyExitTest is Base {
     function _erodedBook() internal {
         _fund(dave);
         vm.prank(alice);
-        staking.deposit(1_000e18, 90);
+        staking.deposit(10_000e18, 90);
         vm.prank(dave);
-        staking.deposit(3_000e18, 90);
+        staking.deposit(30_000e18, 90);
         vm.prank(carol);
-        staking.deposit(600e18, 90);
+        staking.deposit(6_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(dave);
-        staking.borrow(1_500e18);
+        staking.borrow(15_000e18);
         vm.prank(carol);
-        staking.borrow(300e18);
+        staking.borrow(3_000e18);
         vm.warp(block.timestamp + 80 * 365 days);
         vm.roll(block.number + 30);
         vm.prank(keeper);
@@ -73,10 +74,14 @@ contract ErodedBorrowerEmergencyExitTest is Base {
     function test_ERODED_stakedOverdrawIsSettledByTheLaterAttribution() public {
         _erodedBook();
         assertGt(staking.stakedOverdraw(), 0, "setup: the first exit overdrew totalStaked");
-        // Recapitalise the read deficit and cancel, leaving carol unattributed.
+        // Recapitalise the read deficit and cancel, leaving carol unattributed. `absorbBadDebt` moves
+        // only what is recorded, and 4_080e18 of this deficit is not (carol's loss is unattributed):
+        // the whole of it has one door, a raw transfer to a live cell.
         uint256 deficit = staking.solvency().deficit;
+        assertGt(deficit, staking.totalBadDebt() + staking.protocolReserve(), "setup: no door covers it");
+        address cell = Pot.cell(staking);
         vm.prank(keeper);
-        token.transfer(address(staking), deficit + 1);
+        token.transfer(cell, deficit + 1);
         vm.startPrank(admin);
         staking.cancelEmergency();
         staking.unpause();

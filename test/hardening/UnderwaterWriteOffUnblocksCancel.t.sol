@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Vm} from "forge-std/Vm.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice An unrecorded loss must be recordable inside an emergency, or `absorbBadDebt` cannot
 ///         reach it and `cancelEmergency` keeps reverting.
@@ -180,10 +181,15 @@ contract UnderwaterWriteOffUnblocksCancelTest is Base {
             staking.protocolReserve(), staking.rewardReserve(), staking.owed(), staking.backing()];
         for (uint256 i = 0; i < 7; i++) assertEq(syncBook[i], exitBook[i], "write-off and own exit disagree");
         assertEq(token.balanceOf(alice), aliceBal, "the exit paid a position the write-off closed for nothing");
-        // The closed position has nothing left to exit.
+        // The closed position has nothing left to exit. Specification changed in c5 (stk-1221,
+        // accepted 21/12): a caller without a position is no longer refused with Staking__NoStake;
+        // the exit pays what custody parked for it (nothing here) and moves no total.
         vm.prank(alice);
-        vm.expectRevert(BlazePhoenixStaking.Staking__NoStake.selector);
         staking.emergencyWithdraw();
+        uint256[7] memory again = [staking.totalStaked(), staking.totalDebt(), staking.totalBadDebt(),
+            staking.protocolReserve(), staking.rewardReserve(), staking.owed(), staking.backing()];
+        for (uint256 i = 0; i < 7; i++) assertEq(again[i], syncBook[i], "a second exit moved the book");
+        assertEq(token.balanceOf(alice), aliceBal, "a second exit paid the closed position");
     }
 
     /// @notice A borrower whose stake is still above its debt is NOT written off: the sync only
@@ -255,12 +261,14 @@ contract UnderwaterWriteOffUnblocksCancelTest is Base {
         _cancelPasses();
     }
 
-    /// @notice A plain transfer of the gap: backing is measured.
+    /// @notice A plain transfer of the gap: backing is measured, and it is measured on the cells
+    ///         (the staking address holds nothing the book reads: test/livetoken/RawTransfers.t.sol).
     function test_floored_donation_unblocksCancel() public {
         _dormantBook(YRS, false);
         _assertFlooredBreach();
         uint256 g = _gap();
-        vm.prank(carol); token.transfer(address(staking), g);
+        address cell = Pot.cell(staking);
+        vm.prank(carol); token.transfer(cell, g);
         assertTrue(staking.isSolvent(), "still breached after donation(gap)");
         _cancelPasses();
     }

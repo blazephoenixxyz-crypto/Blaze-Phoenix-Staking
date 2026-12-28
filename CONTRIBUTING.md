@@ -28,13 +28,13 @@ python3 .github/scripts/check_targets.py    # every curated mutant still finds i
 node test/<suite>.mjs                       # the real-EVM suites run offline; CI gates all nine
 ```
 
-Run the mutation guard itself on a **green** suite, alone: `python3 .github/scripts/mutants.py`
-rewrites `src/` in place (and restores it) one mutant at a time, so nothing else may be editing the
-tree while it runs.
+CI runs the mutation guard itself, in eight shards (job `mutants`). To run the mutants you added,
+alone: `MUTANTS_ONLY=<numbers> python3 .github/scripts/mutants.py`. It rewrites `src/` in place (and
+restores it) one mutant at a time, so nothing else may be editing the tree while it runs.
 
 The `.mjs` harness runs in a real EVM **offline** — nine suites (`smoke`, `run`, `attack`, `boost`,
-`vectors`, `dimensions`, `final`, `reporting`, `selfaudit`), all of them gate the build. There are
-no fork tests.
+`vectors`, `dimensions`, `final`, `reporting`, `selfaudit`), all of them gate the build. The
+fork suites, in `test/fork/`, are skipped unless `DRPC_KEY` is set.
 
 ## If your change touches a shared quantity
 

@@ -15,7 +15,9 @@ pragma solidity 0.8.28;
 //  Mutants: .github/scripts/mutants.py, "montecarlo" block, one per test.
 // =============================================================================
 
+import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract HypothesesTest is Base {
     uint256 internal constant DUST = 1e10;
@@ -28,7 +30,7 @@ contract HypothesesTest is Base {
     uint256 internal constant RX = 380_517_503_805_175_038;    // floor((S / 2) / P)
     uint256 internal constant TOTAL = 135_000_000e18;
     uint256 internal constant MINW = 1_000e18;
-    uint256 internal constant CAP = 30_000_000e18;
+    uint256 internal constant CAP = 15_000_000e18;
 
     function setUp() public override {
         super.setUp();
@@ -84,13 +86,32 @@ contract HypothesesTest is Base {
     function test_H2_dustStakerBelowMinWeight_isPaidTheClosedFormScaledByWeightOverMin() public {
         // The lock outlives every window read here: a lapsed lock is priced against the clock
         // (v3.1), so the weight the damping reads would otherwise change inside a window.
-        vm.prank(alice);
-        staking.deposit(1e18, 2555);
+        // No deposit is this small: 1 BZPX is what an exit leaves of a minimum deposit once its 90
+        // days are over. Built on a contract that is not funded yet, so those days release nothing.
+        vm.startPrank(admin);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
+        token.mint(admin, TOTAL);
+        token.approve(address(staking), type(uint256).max);
+        vm.stopPrank();
+        assertEq(staking.emissionStart(), T0, "setup: the programme does not start at T0");
+        vm.startPrank(alice);
+        token.approve(address(staking), type(uint256).max);
+        staking.deposit(MINW, 90);
+        uint256 t0 = T0 + 90 days + 132;
+        vm.warp(t0); vm.roll(block.number + 11);
+        staking.withdraw(MINW - 1e18);
+        staking.lock(2555);
+        vm.stopPrank();
+        (uint256 left,,,,,,,,,,,,,) = staking.getUserInfo(alice);
+        assertEq(left, 1e18, "setup: 1 BZPX staked");
+        vm.prank(admin);
+        staking.fundEmission(TOTAL);
+        assertEq(staking.totalRewardDistributed(), 0, "setup: nothing released before the funding");
         uint256 tbe = staking.totalBoostedEffective();
         assertLt(tbe, MINW, "H2: fixture is not below the mark");
-        uint256[6] memory at = [T0 + 1, T0 + 30 days, T0 + P + 1, T0 + 2 * P + 1, T0 + 3 * P + 1, T0 + 2555 days - 1];
+        uint256[6] memory at = [t0 + 1, t0 + 30 days, T0 + P + 1, T0 + 2 * P + 1, T0 + 3 * P + 1, t0 + 2555 days - 1];
         uint256 expected = 0;
-        uint256 last = T0;
+        uint256 last = t0;
         for (uint256 i = 0; i < at.length; i++) {
             vm.warp(at[i]);
             uint256 w = staking.totalBoostedEffective();
@@ -106,10 +127,15 @@ contract HypothesesTest is Base {
 
     // ── H3: N stakers, amounts from dust to the cap, random locks and claims ─
     /// MC-SHARE: paid + pending never exceeds distributed, and the residue is pro-protocol.
+    /// A draw below the deposit minimum is reached by an exit: a minimum deposit that runs out its
+    /// 90 days leaves the drawn amount behind and locks it for the drawn days. The others deposit
+    /// that same second, so the book the window opens on is the one drawn, from 1 wei to the cap.
     function testFuzz_H3_nStakers_paidPlusPendingNeverExceedsDistributed(uint256 seed, uint8 nRaw, uint32 jump) public {
         uint256 n = bound(uint256(nRaw), 1, 100);
         uint256 dt = bound(uint256(jump), 1, L + 1 days);
         address[] memory who = new address[](n);
+        uint256[] memory amts = new uint256[](n);
+        uint256[] memory lds = new uint256[](n);
         uint256 rng = seed;
         for (uint256 i = 0; i < n; i++) {
             who[i] = address(uint160(uint256(keccak256(abi.encodePacked("h3", seed, i)))));
@@ -119,11 +145,21 @@ contract HypothesesTest is Base {
             uint256 bits = 1 + rng % 85;                       // log-uniform 1 wei .. ~3.8e25
             uint256 amt = (uint256(1) << (bits - 1)) | (rng >> 128) & ((uint256(1) << (bits - 1)) - 1);
             if (amt > CAP) amt = CAP;
-            uint256 ld = 90 + (rng >> 200) % 2466;             // 90..2555
-            vm.prank(who[i]);
-            staking.deposit(amt, ld);
+            amts[i] = amt;
+            lds[i] = 90 + (rng >> 200) % 2466;                 // 90..2555
+            if (amt < MINW) { vm.prank(who[i]); staking.deposit(MINW, 90); }
         }
-        vm.warp(T0 + dt); vm.roll(block.number + 11);          // past the flash-loan guard
+        uint256 t0 = T0 + 90 days + 132;
+        vm.warp(t0); vm.roll(vm.getBlockNumber() + 11);
+        for (uint256 i = 0; i < n; i++) {
+            vm.startPrank(who[i]);
+            if (amts[i] < MINW) { staking.withdraw(MINW - amts[i]); staking.lock(lds[i]); }
+            else staking.deposit(amts[i], lds[i]);
+            vm.stopPrank();
+            (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(who[i]);
+            assertEq(st, amts[i], "setup: the stake is not the one drawn");
+        }
+        vm.warp(t0 + dt); vm.roll(vm.getBlockNumber() + 11);   // past the flash-loan guard
         for (uint256 i = 0; i < n; i++) {
             rng = uint256(keccak256(abi.encodePacked(rng)));
             if (rng % 2 == 0) { vm.prank(who[i]); try staking.claimRewards() {} catch {} }
@@ -138,7 +174,7 @@ contract HypothesesTest is Base {
         uint256 dist = staking.totalRewardDistributed();
         uint256 paid = staking.totalRewardsPaid();
         assertLe(paid + sum, dist + DUST, "H3: paid + pending above distributed");
-        assertLe(dist, _closed(T0 + dt), "H3: distributed above the schedule");
+        assertLe(dist, _closed(t0 + dt), "H3: distributed above the schedule");
         assertEq(staking.rewardReserve() + dist, TOTAL, "H3: reserve + distributed != funded");
         assertEq(staking.auditInvariants() & 0x1D, 0, "H3: auditInvariants raised (bit 1 excluded)");
     }
@@ -172,23 +208,23 @@ contract HypothesesTest is Base {
         address[10] memory who = [alice, bob, carol, keeper, address(0x51), address(0x52), address(0x53), address(0x54), address(0x55), address(0x56)];
         for (uint256 i = 4; i < 10; i++) _fund(who[i]);
         for (uint256 i = 0; i < 10; i++) {
-            vm.prank(who[i]); staking.deposit(1_000e18 * (i + 1), 90 + 200 * i);
-            if (i % 3 == 0) { vm.prank(who[i]); staking.borrow(100e18 * (i + 1)); }
+            vm.prank(who[i]); staking.deposit(10_000e18 * (i + 1), 90 + 200 * i);
+            if (i % 3 == 0) { vm.prank(who[i]); staking.borrow(1_000e18 * (i + 1)); }
         }
         vm.warp(T0 + 400 days);
         for (uint256 i = 0; i < 10; i++) { vm.prank(who[i]); staking.claimRewards(); }   // attribute everyone
         uint256 equity = staking.totalPositiveEquity();
-        deal(address(token), address(staking), equity / 4);                                 // pot = E / 4
+        Pot.lose(staking, Pot.held(staking) - equity / 4);                                 // pot = E / 4
         vm.prank(keeper);
         staking.tripBreaker();
         assertTrue(staking.emergencyMode(), "H5: breaker did not open the emergency");
-        uint256 backingAtEntry = token.balanceOf(address(staking));
+        uint256 backingAtEntry = Pot.book(staking);
         for (uint256 i = 0; i < 10; i++) staking.syncEquity(who[i]);
         assertLt(backingAtEntry, staking.totalPositiveEquity(), "H5: fixture is not breached");
         uint256 paidSum = 0;
         for (uint256 i = 0; i < 10; i++) {
             (uint256 st, uint256 db,,,,, uint256 pr, uint256 py,,,,,,) = staking.getUserInfo(who[i]);
-            uint256 pot = token.balanceOf(address(staking));
+            uint256 pot = Pot.held(staking);
             uint256 e = staking.totalPositiveEquity();
             uint256 before = token.balanceOf(who[i]);
             vm.prank(who[i]);

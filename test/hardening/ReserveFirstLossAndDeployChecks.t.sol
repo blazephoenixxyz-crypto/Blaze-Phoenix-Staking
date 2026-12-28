@@ -93,7 +93,7 @@ contract ReserveFirstLossTest is Base {
     /// (test/hardening/TerminalDistressOrdering.t.sol documents that separately).
     function testFuzz_reserveFirstOrdering(uint32 yearsAhead, uint16 bobBps, bool withPure) public {
         uint256 y = bound(uint256(yearsAhead), 50, 2000);
-        uint256 bps = bound(uint256(bobBps), 1, 9_000);
+        uint256 bps = bound(uint256(bobBps), 20, 9_000);   // 20 bps of his maximum is the minimum loan
         if (withPure) {
             vm.prank(alice);
             staking.deposit(STAKE, 90);
@@ -104,7 +104,8 @@ contract ReserveFirstLossTest is Base {
         staking.deposit(STAKE, 90);
         vm.roll(block.number + 11);
         uint256 bobBorrow = staking.maxBorrowOf(bob) * bps / 10_000;
-        if (!withPure && bobBorrow > 0) {
+        if (!withPure) {
+            assertGe(bobBorrow, 1_000e18, "setup: bob's loan is at least the minimum");
             vm.prank(bob);
             staking.borrow(bobBorrow);
         }
@@ -131,18 +132,18 @@ contract ReserveFirstLossTest is Base {
 contract ConstructorTokenCheckTest is Base {
     function test_rejectsTokenWithoutCode() public {
         vm.expectRevert(BlazePhoenixStaking.Staking__TokenHasNoCode.selector);
-        new BlazePhoenixStaking(address(0xB0B0), treasury);
+        new BlazePhoenixStaking(address(0xB0B0), treasury, type(uint256).max);
     }
 
     function test_zeroAddressStillRejectedFirst() public {
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(0), treasury);
+        new BlazePhoenixStaking(address(0), treasury, type(uint256).max);
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(token), address(0));
+        new BlazePhoenixStaking(address(token), address(0), type(uint256).max);
     }
 
     function test_acceptsTokenWithCode() public {
-        BlazePhoenixStaking s = new BlazePhoenixStaking(address(token), treasury);
+        BlazePhoenixStaking s = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         assertEq(s.bzpx(), address(token));
     }
 }

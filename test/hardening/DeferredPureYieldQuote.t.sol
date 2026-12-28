@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice DEFER-QUOTE. A credit has one getter. Pure yield settled under a hard breach is not
 ///         paid: it becomes a credit in `_rewardDeferred`, whose one payer is the reward settle
@@ -29,7 +30,7 @@ contract DeferredPureYieldQuoteTest is Base {
         assertGt(pureBefore, 0, "fixture: bob has pending pure yield");
         assertEq(staking.pendingRewards(bob), 0, "fixture: no emission funded, nothing quoted there");
 
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - missing);
+        Pot.lose(staking, missing);
         assertFalse(staking.isSolvent(), "fixture: the breach is real");
 
         uint256 bal = token.balanceOf(bob);
@@ -42,7 +43,7 @@ contract DeferredPureYieldQuoteTest is Base {
         assertEq(infoPure, 0, "getUserInfo: pure yield still shows the settled share");
         assertEq(infoRewards, pureBefore, "getUserInfo: rewards do not carry the deferred credit");
 
-        deal(address(token), address(staking), token.balanceOf(address(staking)) + missing);
+        token.mint(Pot.cell(staking), missing);
         assertTrue(staking.isSolvent(), "fixture: the breach cleared");
         uint256 quoted = staking.pendingRewards(bob) + staking.pendingPureYield(bob);
         bal = token.balanceOf(bob);

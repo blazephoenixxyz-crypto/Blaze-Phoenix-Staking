@@ -15,7 +15,7 @@
 //  gap at genesis, a chain that goes quiet for years, and the exact boundary of the schedule.
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED, heldByCustody } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY, MAX_UINT = (1n << 256n) - 1n;
@@ -34,7 +34,7 @@ async function world({ fund = true } = {}) {
   const users = [];
   for (let i = 0; i < 6; i++) users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   const tk = await chain.deploy(art.Token, admin);
-  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex]);
+  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, ...users]) {
     await tk.send(admin, 'mint', [u.hex, E18(500_000_000)]);
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
@@ -56,7 +56,7 @@ async function reconstruct(w) {
   const acc = trd > trp ? trd - trp : 0n;
   let owed = ledgerNet + acc;
   owed = owed > tbd ? owed - tbd : 0n;
-  const backing = BigInt(await w.token.call('balanceOf', [s.addr.toString()]));
+  const backing = await heldByCustody(w.chain, art, w.token, s);
   return { owed, backing, ts, td, rr, pr, trd, trp, tbd };
 }
 
@@ -71,7 +71,7 @@ console.log('\n── R1 :: published figures vs an independent reconstruction �
   const { chain, staking, users, admin, guardian } = w;
   // drive the book through every state-changing path so the comparison is not made on a
   // freshly-deployed contract where everything is trivially zero
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   await staking.send(users[1], 'deposit', [E18(10_000_000), 730]); chain.mine(11);
   const inf = await staking.call('getUserInfo', [users[1].hex]);
   await staking.send(users[1], 'borrow', [BigInt(inf[3])]);

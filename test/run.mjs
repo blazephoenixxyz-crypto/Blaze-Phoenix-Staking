@@ -1,7 +1,7 @@
 // BlazePhoenix Staking — integrity & edge-case suite (real EVM, offline).
 //   node test/run.mjs
 import { compileAll } from './compile.mjs';
-import { Chain, Contract, ok, eq, approx, test, summary, E18 } from './lib.mjs';
+import { Chain, Contract, ok, eq, approx, test, summary, E18, UNCAPPED } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY;
@@ -20,7 +20,7 @@ async function setup() {
   const guardian = await chain.fund('guardian', '0x' + '77'.repeat(32));
 
   const token = await chain.deploy(art.Token, admin);
-  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex]);
+  const staking = await chain.deploy(art.Staking, admin, [token.addr.toString(), treasury.hex, UNCAPPED]);
 
   for (const u of [admin, alice, bob, carol, keeper]) {
     await token.send(admin, 'mint', [u.hex, E18(200_000_000)]);
@@ -51,17 +51,17 @@ await test('boost curve (boostByDays) exact values + clamp', async () => {
 
 await test('deposit requires a valid lock (90..2555)', async () => {
   const { staking, alice } = await setup();
-  let r = await staking.send(alice, 'deposit', [E18(100), 0]);
+  let r = await staking.send(alice, 'deposit', [E18(1000), 0]);
   ok(!r.ok && r.revert === 'Staking__LockTooShort', `0 days -> LockTooShort (${r.revert})`);
-  r = await staking.send(alice, 'deposit', [E18(100), 89]);
+  r = await staking.send(alice, 'deposit', [E18(1000), 89]);
   ok(!r.ok && r.revert === 'Staking__LockTooShort', `89 days -> LockTooShort (${r.revert})`);
-  r = await staking.send(alice, 'deposit', [E18(100), 2556]);
+  r = await staking.send(alice, 'deposit', [E18(1000), 2556]);
   ok(!r.ok && r.revert === 'Staking__LockTooLong', `2556 days -> LockTooLong (${r.revert})`);
   r = await staking.send(alice, 'deposit', [0, 90]);
-  ok(!r.ok && r.revert === 'Staking__ZeroAmount', `0 amount -> ZeroAmount (${r.revert})`);
-  r = await staking.send(alice, 'deposit', [E18(100), 90]);
-  ok(r.ok, '90 days, 100 tokens -> ok');
-  eq(await staking.call('totalStaked'), E18(100), 'totalStaked');
+  ok(!r.ok && r.revert === 'Staking__BelowMinimum', `0 amount -> BelowMinimum (${r.revert})`);
+  r = await staking.send(alice, 'deposit', [E18(1000), 90]);
+  ok(r.ok, '90 days, 1000 tokens -> ok');
+  eq(await staking.call('totalStaked'), E18(1000), 'totalStaked');
 });
 
 await test('deposit locks; withdraw blocked while locked, allowed after expiry', async () => {
@@ -80,14 +80,14 @@ await test('deposit locks; withdraw blocked while locked, allowed after expiry',
 
 await test('top-up can only EXTEND the lock, never shorten', async () => {
   const { chain, staking, alice } = await setup();
-  await staking.send(alice, 'deposit', [E18(100), 400]);     // unlock ~ now+400d
+  await staking.send(alice, 'deposit', [E18(1000), 400]);     // unlock ~ now+400d
   const u1 = await staking.call('lockInfoOf', [alice.hex]);
   chain.mine(11);
-  await staking.send(alice, 'deposit', [E18(100), 90]);      // shorter -> keep existing unlock
+  await staking.send(alice, 'deposit', [E18(1000), 90]);      // shorter -> keep existing unlock
   const u2 = await staking.call('lockInfoOf', [alice.hex]);
   eq(u2[1], u1[1], 'unlockTime unchanged by shorter top-up');
   eq(u2[0], 400, 'lockDays unchanged by shorter top-up');
-  await staking.send(alice, 'deposit', [E18(100), 800]);     // longer -> extends
+  await staking.send(alice, 'deposit', [E18(1000), 800]);     // longer -> extends
   const u3 = await staking.call('lockInfoOf', [alice.hex]);
   ok(u3[1] > u1[1], 'unlockTime extended by longer top-up');
   eq(u3[0], 800, 'lockDays updated to 800');
@@ -95,43 +95,49 @@ await test('top-up can only EXTEND the lock, never shorten', async () => {
 
 await test('per-wallet stake cap enforced', async () => {
   const { staking, alice } = await setup();
-  await staking.send(alice, 'deposit', [E18(30_000_000), 90]);
-  const r = await staking.send(alice, 'deposit', [E18(1), 90]);
-  ok(!r.ok && r.revert === 'Staking__CapExceeded', `over cap -> CapExceeded (${r.revert})`);
+  // one minimum deposit short of the cap: one wei past the cap is refused, the cap itself lands
+  const cap = BigInt(await staking.call('MAX_STAKE_PER_WALLET'));
+  const near = await staking.send(alice, 'deposit', [cap - E18(1000), 90]);
+  ok(near.ok, `the cap less one minimum is accepted (${near.revert})`);
+  const r = await staking.send(alice, 'deposit', [E18(1000) + 1n, 90]);
+  ok(!r.ok && r.revert === 'Staking__CapExceeded', `one wei over cap -> CapExceeded (${r.revert})`);
+  const full = await staking.send(alice, 'deposit', [E18(1000), 90]);
+  ok(full.ok, `the cap itself is accepted (${full.revert})`);
+  eq(await staking.call('totalStaked'), cap, 'the stake is the cap');
 });
 
 await test('borrow respects 50% LTV on effective stake', async () => {
   const { chain, staking, token, alice } = await setup();
-  await staking.send(alice, 'deposit', [E18(1000), 365]);
+  await staking.send(alice, 'deposit', [E18(2000), 365]);
   chain.mine(2);
-  let r = await staking.send(alice, 'borrow', [E18(501)]);
-  ok(!r.ok && r.revert === 'Staking__LTVExceeded', `501 > 50% -> LTVExceeded (${r.revert})`);
+  let r = await staking.send(alice, 'borrow', [E18(1000) + 1n]);
+  ok(!r.ok && r.revert === 'Staking__LTVExceeded', `one wei over 50% -> LTVExceeded (${r.revert})`);
   const before = await bal(token, alice.hex);
-  r = await staking.send(alice, 'borrow', [E18(500)]);
-  ok(r.ok, 'borrow 500 ok');
-  eq(await bal(token, alice.hex) - before, E18(500), 'received borrowed tokens');
-  eq(await staking.call('totalDebt'), E18(500), 'totalDebt = 500');
+  r = await staking.send(alice, 'borrow', [E18(1000)]);
+  ok(r.ok, 'borrow 1000 ok');
+  eq(await bal(token, alice.hex) - before, E18(1000), 'received borrowed tokens');
+  eq(await staking.call('totalDebt'), E18(1000), 'totalDebt = 1000');
   ok(await staking.call('isTrackedBorrower', [alice.hex]) === true, 'tracked as borrower');
 });
 
 await test('withdraw requires full repayment (lending + repay-all)', async () => {
   const { chain, staking, token, alice } = await setup();
-  await staking.send(alice, 'deposit', [E18(1000), 90]);
+  await staking.send(alice, 'deposit', [E18(2500), 90]);
   chain.mine(2);
-  await staking.send(alice, 'borrow', [E18(400)]);
+  await staking.send(alice, 'borrow', [E18(1000)]);
   chain.warp(91n * DAY); chain.mine(11);
   let r = await staking.send(alice, 'withdraw', [E18(100)]);
   ok(!r.ok && r.revert === 'Staking__HasDebt', `debt outstanding -> HasDebt (${r.revert})`);
-  await staking.send(alice, 'repay', [E18(1000)]);          // repays only the 400 owed
+  await staking.send(alice, 'repay', [E18(2500)]);          // repays only the 1000 owed
   eq(await staking.call('totalDebt'), 0, 'debt cleared');
   ok(await staking.call('isTrackedBorrower', [alice.hex]) === false, 'no longer a borrower');
   // full repayment resets depositBlock (flash guard on the now-pure staker): must wait MIN_DEPOSIT_BLOCKS
   r = await staking.send(alice, 'withdraw', [E18(100)]);
   ok(!r.ok && r.revert === 'Staking__FlashLoanProtection', `withdraw right after repay -> FlashLoanProtection (${r.revert})`);
   chain.mine(11);
-  // interest over the 91 days shrank the stake below the original 1000, so withdraw the actual stake
+  // interest over the 91 days shrank the stake below the original 2500, so withdraw the actual stake
   const staked = (await staking.call('getUserInfo', [alice.hex]))[0];
-  ok(staked < E18(1000) && staked > E18(990), `stake reduced by interest to ${staked}`);
+  ok(staked < E18(2500) && staked > E18(2475), `stake reduced by interest to ${staked}`);
   r = await staking.send(alice, 'withdraw', [staked]);
   ok(r.ok, `withdraw full remaining stake after repay + 10 blocks -> ok (${r.revert ?? ''})`);
   eq(await staking.call('totalStaked'), 0, 'pool emptied');
@@ -156,10 +162,10 @@ await test('liquidation: underwater position is cleared, invariant holds', async
   const { chain, staking, bob, keeper } = await setup();
   // bob is the dominant borrower so utilisation (and the interest rate) is meaningful; a long
   // horizon lets interest erode the collateral until the position is underwater.
-  await staking.send(bob, 'deposit', [E18(1000), 365]);
+  await staking.send(bob, 'deposit', [E18(2000), 365]);
   chain.mine(2);
-  await staking.send(bob, 'borrow', [E18(500)]);
-  ok((await staking.call('getUserInfo', [bob.hex]))[1] === E18(500), 'bob debt 500');
+  await staking.send(bob, 'borrow', [E18(1000)]);
+  ok((await staking.call('getUserInfo', [bob.hex]))[1] === E18(1000), 'bob debt 1000');
   chain.warp(80n * YEAR); chain.mine(2);
   const r = await staking.send(keeper, 'liquidate', [bob.hex]);
   ok(r.ok, `liquidate ok (${r.revert ?? ''})`);
@@ -171,18 +177,18 @@ await test('liquidation: underwater position is cleared, invariant holds', async
 
 await test('liquidate reverts on a healthy position', async () => {
   const { chain, staking, alice, keeper } = await setup();
-  await staking.send(alice, 'deposit', [E18(1000), 365]);
+  await staking.send(alice, 'deposit', [E18(10_000), 365]);
   chain.mine(2);
-  await staking.send(alice, 'borrow', [E18(100)]);
+  await staking.send(alice, 'borrow', [E18(1000)]);
   const r = await staking.send(keeper, 'liquidate', [alice.hex]);
   ok(!r.ok && r.revert === 'Staking__NotLiquidatable', `healthy -> NotLiquidatable (${r.revert})`);
 });
 
 await test('AUTONOMOUS maintenance: another user tx liquidates the underwater borrower', async () => {
   const { chain, staking, bob, carol } = await setup();
-  await staking.send(bob, 'deposit', [E18(1000), 365]);
+  await staking.send(bob, 'deposit', [E18(2000), 365]);
   chain.mine(2);
-  await staking.send(bob, 'borrow', [E18(500)]);
+  await staking.send(bob, 'borrow', [E18(1000)]);
   chain.warp(80n * YEAR); chain.mine(2);
   ok(await staking.call('isTrackedBorrower', [bob.hex]) === true, 'bob borrowing pre-sweep');
   // carol does an unrelated action (claimRewards works post-emission) — her tx must carry the
@@ -233,19 +239,19 @@ await test('deterministic emission: empty-pool interval is NOT captured by a lat
 await test('emergency: guardian halt blocks entry, emergencyWithdraw returns net equity', async () => {
   const { chain, staking, token, admin, alice, guardian } = await setup();
   await staking.send(admin, 'grantRole', [GUARDIAN_ROLE, guardian.hex]);
-  await staking.send(alice, 'deposit', [E18(1000), 365]);
+  await staking.send(alice, 'deposit', [E18(4000), 365]);
   chain.mine(2);
-  await staking.send(alice, 'borrow', [E18(300)]);
+  await staking.send(alice, 'borrow', [E18(1200)]);
   await staking.send(guardian, 'declareEmergency', []);
   ok(await staking.call('emergencyMode') === true, 'emergencyMode on');
-  let r = await staking.send(alice, 'deposit', [E18(1), 90]);
+  let r = await staking.send(alice, 'deposit', [E18(1000), 90]);
   // emergency also pauses, and whenNotPaused is checked first -> EnforcedPause; either way deposit is blocked
   ok(!r.ok && (r.revert === 'Staking__EmergencyActive' || r.revert === 'EnforcedPause'), `deposit blocked (${r.revert})`);
   const before = await bal(token, alice.hex);
   r = await staking.send(alice, 'emergencyWithdraw', []);
   ok(r.ok, 'emergencyWithdraw ok');
-  // net equity = staked(1000) - debt(300) = 700
-  eq(await bal(token, alice.hex) - before, E18(700), 'received net equity (staked - debt)');
+  // net equity = staked(4000) - debt(1200) = 2800
+  eq(await bal(token, alice.hex) - before, E18(2800), 'received net equity (staked - debt)');
 });
 
 await test('tripBreaker reverts when solvent; cancelEmergency works when no breach', async () => {

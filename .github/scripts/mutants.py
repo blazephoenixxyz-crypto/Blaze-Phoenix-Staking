@@ -13,24 +13,33 @@ three ways a verdict can be void.
 THE CONTRACT: apply the mutant -> the named test must go RED. If it stays green the guard is
 unwatched and the run fails. Adding a guard to the contract means adding its line here.
 
-The verdict is void, and reported as a failure, when
-  - the paired test is already red at baseline (every mutant on it would score killed for free);
-  - the paired test does not exist (`No tests match`) or the mutated tree did not compile; this is
-    checked first: a failed build leaves out/ as it was, so the INERT test below would read it;
+Only an assertion of the paired test kills. A test that went red because the contract, a mock or a
+helper reverted first (CONTRACT ERROR), or because an assertion about its own set-up failed (NO
+SCENARIO: the message begins with "setup"), noticed that something broke and did not say what: it
+is listed by its number and not counted as killed. The verdict is void, and fails the run, when
+  - the paired test is not green at baseline (every mutant on it would score killed for free);
+  - the mutated tree did not compile, or no test has that name: nothing ran, and out/ is as it was;
+  - the set-up failed: the test never ran, so it says nothing about the guard;
+  - the failure names nothing (a revert without data, a fuzz run that found no valid input): a
+    broken fixture looks the same;
   - the deployed bytecode is byte-identical to pristine (INERT: the source moved, the artefact did
     not, so the test's verdict is about nothing).
+CONTROLS are judged first, in every run: three edits that kill nothing and have to be called so.
 
 Usage:
   python3 .github/scripts/mutants.py                 # all mutants
-  MUTANTS_SHARD=0 MUTANTS_SHARDS=2 python3 ...       # one shard of the list
+  MUTANTS_SHARD=0 MUTANTS_SHARDS=8 python3 ...       # one shard of the list, as CI runs it
   MUTANTS_ONLY=3,7 python3 ...                       # 1-based indices, for a local re-run
-Run it on a GREEN suite, alone: it rewrites src/ in place (and restores it) one mutant at a time.
+The baseline is the paired tests of the selection, not the suite. Run it alone: it rewrites src/ in
+place (and restores it) one mutant at a time.
 """
-import re, subprocess, sys, os, json, hashlib, signal, tempfile
+import re, subprocess, sys, os, json, hashlib, signal, tempfile, glob, functools
 
 F = "src/BlazePhoenixStaking.sol"
 D = "script/Deploy.s.sol"
 L = "src/BlazePhoenixMathLib.sol"
+C = "src/BlazePhoenixCustody.sol"
+CL = "src/BlazePhoenixCell.sol"
 
 M = [
  # ── exact boundaries (test/BoundaryEquality.t.sol) ────────────────────────────────────────────
@@ -205,18 +214,18 @@ M = [
       old="        aprBps = ML.mulDiv(_dampPure(base, tbp), 10_000 - RESERVE_FACTOR_BPS, 10_000);",
       new="        aprBps = ML.mulDiv(_dampPure(base, tbp), 10_000, 10_000); // MUTANT",
       teste="test_PublishedAprNetsTheReserveFactor"),
- dict(nome="cap: the per-wallet cap shrinks (30 000 000e18 becomes 29 000 000e18)",
+ dict(nome="cap: the per-wallet cap shrinks (15 000 000e18 becomes 14 000 000e18)",
       f=F,
-      old="    uint256 public  constant MAX_STAKE_PER_WALLET = 30_000_000e18;",
-      new="    uint256 public  constant MAX_STAKE_PER_WALLET = 29_000_000e18; // MUTANT",
-      teste="test_WalletCapIsThirtyMillionTokens"),
+      old="    uint256 public  constant MAX_STAKE_PER_WALLET = 15_000_000e18;",
+      new="    uint256 public  constant MAX_STAKE_PER_WALLET = 14_000_000e18; // MUTANT",
+      teste="test_WalletCapIsFifteenMillionTokens"),
  # The same constant in the other direction: the boundary test in BoundaryEquality reads the cap
  # back from the contract, so only the literal oracle can see the cap growing.
- dict(nome="cap: the per-wallet cap grows (30 000 000e18 becomes 31 000 000e18)",
+ dict(nome="cap: the per-wallet cap grows (15 000 000e18 becomes 16 000 000e18)",
       f=F,
-      old="    uint256 public  constant MAX_STAKE_PER_WALLET = 30_000_000e18;",
-      new="    uint256 public  constant MAX_STAKE_PER_WALLET = 31_000_000e18; // MUTANT",
-      teste="test_WalletCapIsThirtyMillionTokens"),
+      old="    uint256 public  constant MAX_STAKE_PER_WALLET = 15_000_000e18;",
+      new="    uint256 public  constant MAX_STAKE_PER_WALLET = 16_000_000e18; // MUTANT",
+      teste="test_WalletCapIsFifteenMillionTokens"),
  dict(nome="ltv: the LTV cap moves (50 becomes 51)",
       f=F,
       old="    uint256 public  constant MAX_LTV              = 50;",
@@ -420,8 +429,8 @@ M = [
  # ── ERODED-EXIT: an eroded borrower closes by its own exit (test/hardening/ErodedBorrowerEmergencyExit.t.sol)
  dict(nome="emergencyWithdraw: a position with debt but no stake is refused again",
       f=F,
-      old="        if (principal == 0 && debt == 0) revert Staking__NoStake();",
-      new="        if (principal == 0) revert Staking__NoStake(); // MUTANT",
+      old="        uint256 payout = _sub0(principal, debt);",
+      new="        if (principal == 0) revert Staking__NoStake(); // MUTANT\n        uint256 payout = _sub0(principal, debt);",
       teste="test_ERODED_emergencyExitClosesAnErodedBorrowerAndBooksItsDebt"),
  dict(nome="uncollectible-interest restore: adds the whole shortfall back, ignoring the overdraw",
       f=F,
@@ -526,8 +535,8 @@ dict(nome="withdraw: the maintenance sweep runs after the caller's settles (LOSS
       teste='test_LOSSFIRST_order_withdraw'),
 dict(nome="claimRewards: the maintenance sweep runs after the caller's settles (LOSS-FIRST)",
       f=F,
-      old='        _autoMaintain(msg.sender);   // LOSS-FIRST\n        _settlePendingRewards(msg.sender);\n        _settlePendingPureYield(msg.sender);\n        _processLockExpiry(msg.sender);\n        _resync(msg.sender);',
-      new='        _settlePendingRewards(msg.sender);\n        _settlePendingPureYield(msg.sender);\n        _processLockExpiry(msg.sender);\n        _autoMaintain(msg.sender); // MUTANT\n        _resync(msg.sender);',
+      old='        _autoMaintain(msg.sender);   // LOSS-FIRST\n        _settlePendingRewards(msg.sender);\n        _settlePendingPureYield(msg.sender);\n        _pay(msg.sender, 0);   // E2: what custody parked for the caller is offered again, due or not\n        _processLockExpiry(msg.sender);\n        _resync(msg.sender);',
+      new='        _settlePendingRewards(msg.sender);\n        _settlePendingPureYield(msg.sender);\n        _pay(msg.sender, 0);   // E2: what custody parked for the caller is offered again, due or not\n        _processLockExpiry(msg.sender);\n        _autoMaintain(msg.sender); // MUTANT\n        _resync(msg.sender);',
       teste='test_LOSSFIRST_order_claimRewards'),
 dict(nome="claimPureYield: the maintenance sweep runs after the caller's settles (LOSS-FIRST)",
       f=F,
@@ -1099,6 +1108,13 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        if (totalEmissionFunded + amount_ > TOTAL_REWARDS) revert Staking__CapExceeded();",
       new="        if (amount_ > TOTAL_REWARDS) revert Staking__CapExceeded(); // MUTANT",
       teste="testFuzz_AnyTwoTranchesThatReachTotalRewardsAreAccepted_OneWeiMoreIsRefused"),
+ # The budget is read BEFORE any token is asked to move: with no allowance left, a tranche above the
+ # budget is refused by the budget (Staking__CapExceeded), not by the transfer.
+ dict(nome="fundEmission: the budget is read after the pull, not before it",
+      f=F,
+      old="        if (totalEmissionFunded + amount_ > TOTAL_REWARDS) revert Staking__CapExceeded();\n        // Settle the clock against the PRE-funding reserve. `_updateGlobal` caps each slice at\n        // whatever `rewardReserve` holds, so a window that ran with nothing behind it accrues\n        // nothing — but only if it is settled before the new funding lands. Without this, topping\n        // the reserve up later retroactively pays out a window the protocol could not have paid.\n        _updateGlobal();\n        _pull(amount_);",
+      new="        _updateGlobal();\n        _pull(amount_);\n        if (totalEmissionFunded + amount_ > TOTAL_REWARDS) revert Staking__CapExceeded(); // MUTANT",
+      teste="test_ATrancheThatLiftsTheTotalAboveTheBudgetIsRefusedBeforeAnyTransfer"),
  dict(nome="_updateGlobal: an empty pool keeps its clock (the empty window becomes backlog)",
       f=F,
       old="        if (tbe == 0 || emergencyMode) { lastRewardTime = block.timestamp; return; }   // no backlog capture",
@@ -1283,16 +1299,16 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old='        require(totalRewards == EMISSION, "Deploy: EMISSION != TOTAL_REWARDS()");',
       new='        require(true, "Deploy: EMISSION != TOTAL_REWARDS()"); // MUTANT',
       teste="test_PinEmissionRefusesOneWeiEitherSide"),
- dict(nome="Deploy: run() funds the deployed cap without pinning it to EMISSION",
+ dict(nome='Deploy: a contract with another programme is taken as good (its cap is not pinned to EMISSION)',
       f=D,
-      old="        uint256 total = pinEmission(staking.TOTAL_REWARDS());",
-      new="        uint256 total = staking.TOTAL_REWARDS(); // MUTANT",
-      teste="test_DeployRunRefusesWhenTheDeployedCapDiffers"),
- dict(nome="Deploy: run() funds EMISSION without reading the deployed cap",
+      old='        pinEmission(staking.TOTAL_REWARDS());',
+      new='        // MUTANT',
+      teste='test_DeployRunRefusesWhenTheDeployedCapDiffers'),
+ dict(nome='Deploy: EMISSION is pinned to itself and the deployed cap is not read',
       f=D,
-      old="        uint256 total = pinEmission(staking.TOTAL_REWARDS());",
-      new="        uint256 total = EMISSION; // MUTANT",
-      teste="test_DeployRunRefusesWhenTheDeployedCapDiffers"),
+      old='        pinEmission(staking.TOTAL_REWARDS());',
+      new='        pinEmission(EMISSION); // MUTANT',
+      teste='test_DeployRunRefusesWhenTheDeployedCapDiffers'),
  dict(nome="Deploy: EMISSION drifts one wei above TOTAL_REWARDS",
       f=D,
       old="    uint256 public constant EMISSION = 135_000_000e18;",
@@ -1332,8 +1348,8 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
 # G-1109 - expectRevert Staking__EmergencyNotActive not met: "next call did not revert as expected"
  dict(nome='syncEquity: the emergency-only door opens outside an emergency',
       f=F,
-      old='    function syncEquity(address user_) external {\n        if (!emergencyMode) revert Staking__EmergencyNotActive();\n',
-      new='    function syncEquity(address user_) external {\n        // MUTANT\n',
+      old='    function syncEquity(address user_) external nonReentrant {\n        if (!emergencyMode) revert Staking__EmergencyNotActive();\n',
+      new='    function syncEquity(address user_) external nonReentrant {\n        // MUTANT\n',
       teste='test_P1_SYNC_reverts_outside_an_emergency'),
 # G-1109 - assert "alice trackedEquity" (the sync re-reads equity without the frozen interest)
  dict(nome='syncEquity: refreshes the tracked equity without attributing the frozen interest',
@@ -1370,7 +1386,7 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       f=F,
       old='        _updateGlobal();\n        _pull(amount_);\n        totalEmissionFunded += amount_;',
       new='        _updateGlobal();\n        _pull(amount_ - 1); // MUTANT\n        totalEmissionFunded += amount_;',
-      teste='test_DeployRunFundsTheFullEmission'),
+      teste='test_FundingTheFullEmissionNeverPutsACellAboveTheTokenCap'),
 # J-1109 - assert "a third party was paid at par before the sweep's last attribution" (the lock window pays dave ahead of the borrower window)
  dict(nome='_autoMaintain: the lock window runs before the borrower window',
       f=F,
@@ -1572,31 +1588,8 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old='\n                lo := sub(lo, rem)',
       new='\n                lo := lo // MUTANT',
       teste='testFuzz_AtqMulDivFloorsTheExactQuotient_FullWidth'),
- dict(nome='[ATQ-staking-11] rawTransfer: a returned false is read as success',
-      f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := s } // MUTANT\n',
-      teste='test_AtqRawTransferReadsAFalseReturnAsFailure'),
- dict(nome='[ATQ-staking-12] rawTransfer: a reply that is not one word is accepted',
-      f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n            default { ok := 0 }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n            default { ok := s } // MUTANT\n',
-      teste='test_AtqRawTransferRefusesAReplyThatIsNotOneWord'),
- dict(nome='[ATQ-staking-13] rawTransfer: a token that returns nothing is refused',
-      f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := 0 } // MUTANT\n',
-      teste='test_AtqRawTransferAcceptsATokenThatReturnsNothing'),
- dict(nome='[ATQ-staking-14] rawTransfer: a revert with no data is read as success',
-      f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := 1 } // MUTANT\n',
-      teste='test_AtqRawTransferReadsARevertWithNoDataAsFailure'),
- dict(nome='[ATQ-staking-15] rawTransfer: a revert carrying a true word is read as success',
-      f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := mload(m) } // MUTANT\n',
-      teste='test_AtqRawTransferReadsARevertCarryingATrueWordAsFailure'),
+ # 11 to 15 mutated rawTransfer. No shipped contract calls it since the cells, so no artefact changed and the
+ # five were INERT. Its tests stay (test/atq/AtqMathLibEveryLine.t.sol); 16 to 20 are the same five on rawTransferFrom.
  dict(nome='[ATQ-staking-16] rawTransferFrom: a returned false is read as success',
       f=L,
       old='            let s := call(gas(), token, 0, m, 100, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n',
@@ -1632,10 +1625,10 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old='            if and(s, eq(returndatasize(), 32)) { bal := mload(m) }',
       new='            if eq(returndatasize(), 32) { bal := mload(m) } // MUTANT',
       teste='test_AtqRawBalanceOfReadsZeroWhenTheCallReverts'),
- dict(nome='[ATQ-staking-23] rawTransfer: any non-zero word is read as success (pin of the low-bit read)',
+ dict(nome='[ATQ-staking-23] rawTransferFrom: any non-zero word is read as success (pin of the low-bit read)',
       f=L,
-      old='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n',
-      new='            let s := call(gas(), token, 0, m, 68, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, iszero(iszero(mload(m)))) } // MUTANT\n',
+      old='            let s := call(gas(), token, 0, m, 100, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, mload(m)) }\n',
+      new='            let s := call(gas(), token, 0, m, 100, m, 32)\n            switch returndatasize()\n            case 0  { ok := s }\n            case 32 { ok := and(s, iszero(iszero(mload(m)))) } // MUTANT\n',
       teste='test_AtqPinAOneWordReplyIsReadByItsLowBit'),
  dict(nome='[ATQ-staking-24] emergencyWithdraw: the breached haircut rounds against the pot',
       f=F,
@@ -1909,12 +1902,12 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
        f=F,
        old="            rewardReserve          += excess;\n            totalRewardDistributed -= excess;",
        new="            rewardReserve          += excess;\n            totalRewardDistributed -= 0; // MUTANT",
-       teste="test_RD_residue_6_10_144_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess"),
-  dict(nome="emergencyWithdraw: the haircut denominator counts the exiter's equity twice (the conserve-diff replay pins payout - mulDiv(payout, pot, eCorr))",
+       teste="test_RD_residue_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess"),
+  dict(nome="emergencyWithdraw: the haircut denominator counts the exiter's equity twice (the conserve-diff book pins payout - mulDiv(payout, pot, eCorr))",
        f=F,
        old="            uint256 eCorr = totalPositiveEquity - u.trackedEquity + payout;",
        new="            uint256 eCorr = totalPositiveEquity - u.trackedEquity + payout * 2; // MUTANT",
-       teste="test_RD_conserveDiff_0_21_141_isTheHaircutOfOneExitAgainstABreachedPot"),
+       teste="test_RD_conserveDiff_constructedBook_isTheHaircutOfOneExitAgainstABreachedPot"),
  dict(nome="emission: the damping below MIN_EMISSION_WEIGHT is skipped (the walk mirrors every window as _windowReward prices it; a doubled booking is masked by `conserves` itself, so the walk pins what the guard cannot see)",
       f=F,
       old="        if (tbe < MIN_EMISSION_WEIGHT) reward = ML.mulDiv(reward, tbe, MIN_EMISSION_WEIGHT);",
@@ -1960,7 +1953,7 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       f=F,
       old="never locks it.\n        uint256 d0 = totalRewardDistributed;\n        _settleEmission(u);\n        _settlePure(u);\n",
       new="never locks it.\n        uint256 d0 = totalRewardDistributed;\n        _settlePure(u); // MUTANT\n",
-      teste="test_RD_residue_6_10_144_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess"),
+      teste="test_RD_residue_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess"),
   dict(nome="emergencyWithdraw: the hatch moves distributed but not the 3326 anchor (a solvent exit locks cancelEmergency)",
        f=F,
        old="        if (moved != 0) _distributedAtTrip -= moved;\n        uint256 principal = u.staked;",
@@ -2170,11 +2163,15 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       old="        _updateGlobal();\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
       new="        // MUTANT\n        UserInfo storage u = _users[msg.sender];\n        if (u.debt == 0) revert Staking__NoDebt();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n",
       teste="test_RepayBringingTheWeightBack_TheWindowBeforeIsStillPaidAsDust"),
- dict(nome="borrow: a floor at the capital anchor (TOTAL_REWARDS / INITIAL_REWARD_PER_SEC wei) refuses a one-wei borrow",
+ # The floor at the capital anchor on the BORROWED amount is no longer listed: that anchor is below 1e-9
+ # BZPX and `borrow` refuses less than 1,000 BZPX, so such a floor refuses nothing the minimum lets through
+ # (an equivalent mutant). The dust debt a partial repay leaves is still accepted, and the floor on that
+ # remainder is the "repay: a floor at the capital anchor" mutant below. What stands here is the minimum.
+ dict(nome="borrow: the minimum of 1,000 BZPX is gone (any amount is lent)",
       f=F,
-      old="        if (amount_ == 0) revert Staking__ZeroAmount();\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
-      new="        if (amount_ < TOTAL_REWARDS / INITIAL_REWARD_PER_SEC) revert Staking__ZeroAmount(); // MUTANT\n\n        _updateGlobal();\n        _autoMaintain(msg.sender);   // LOSS-FIRST\n        // Lending",
-      teste="test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt"),
+      old="        _atLeastMinimum(amount_);\n\n        _updateGlobal();\n",
+      new="        // MUTANT\n\n        _updateGlobal();\n",
+      teste="test_FirstBorrowOneWeiBelowTheMinimumIsRefused_TheMinimumSettles"),
  # ── DUSTREG ceiling: the per-transaction work is the budget the view reports (test/hardening/DustBorrowerRegistry.t.sol)
  dict(nome='[ATQ-staking-48] window budget: the per-transaction ceiling is gone (DUSTREG)',
       f=F,
@@ -2190,20 +2187,929 @@ dict(nome="claimPureYield: the sweep runs between the emission and the pure-yiel
       f=F,
       old="        uint256 toRepay = amount_ > u.debt ? u.debt : amount_;\n",
       new="        uint256 toRepay = amount_ > u.debt ? u.debt : amount_;\n        if (u.debt > toRepay && u.debt - toRepay < TOTAL_REWARDS / INITIAL_REWARD_PER_SEC) revert Staking__ZeroAmount(); // MUTANT\n",
-      teste="test_DUSTREG_documents_oneWeiOfDebtRegistersAndRepayCanLeaveIt"),
+      teste="test_DUSTREG_documents_aRepayThatLeavesDustIsNotRefused"),
  # ── OVERDRAW-READ horizon census: the whole reserve as a claim, watched on every horizon too
  dict(nome="_owed: the whole reserve is a claim, read on every horizon (the census test)",
       f=F,
       old="        uint256 ledgerSum = totalStaked + rewardReserve + _sub0(protocolReserve, stakedOverdraw);",
       new="        uint256 ledgerSum = totalStaked + rewardReserve + protocolReserve; // MUTANT",
       teste="test_OVERDRAWREAD_theReadDeficitIsNeverAboveTheRecordedOneAtEveryHorizon"),
-]# (source file under out/, contract): a mutant in script/ moves Deploy, not the staking contract
-CONTRACTS = (("BlazePhoenixStaking.sol", "BlazePhoenixStaking"), ("Deploy.s.sol", "Deploy"))
+ # -- LIVE TOKEN (stk-1221): custody in cells under the token's wallet cap, E1 + E2 ------------
+ # test/livetoken/{CellCustody,DustEntry,Parking}.t.sol, test/DeployEmissionPin.t.sol.
+ # E1 (custody): every cell <= cellCap after every transfer in; balance() == sum(live cells) - excess - parkedTotal.
+ # E2 (payment): delivered + parked[to] after == amount + parked[to] before; balance() falls by amount.
+ dict(nome="custody.pull: a part ignores the cell's room under the cap (M-room)",
+      f=C,
+      old='            uint256 part = _min(left, cap > held ? cap - held : 0);',
+      new='            uint256 part = left; // MUTANT',
+      teste='test_CustodyAloneKeepsEachCellAtItsCap_WhenTheTokenWouldTakeMore'),
+ dict(nome='custody.pay: a drained cell stays in the live count (M-lifo)',
+      f=C,
+      old='            if (sent == held) live = i;',
+      new='            // MUTANT',
+      teste='test_TwoStakersOfFifteenMillionSpanCellsUnderTheTokenCap'),
+ dict(nome='custody.balance: the top live cell is left out of the sum (M-sum)',
+      f=C,
+      old='sum = _sum(t, _initHash(t), live);',
+      new='sum = _sum(t, _initHash(t), live == 0 ? 0 : live - 1); // MUTANT',
+      teste='test_TwoStakersOfFifteenMillionSpanCellsUnderTheTokenCap'),
+ dict(nome='custody.pull: what else reached the live cells enters the book (M-entry)',
+      f=C,
+      old='_setAside(b, _sum(t, h, live), before + amount);',
+      new='// MUTANT',
+      teste='test_OneWeiInTheUnopenedFirstCellIsExcessToo'),
+ dict(nome='cell: born without renouncing the holder rewards (M-renounce)',
+      f=CL,
+      old='        if (!ok || (r.length != 0 && !abi.decode(r, (bool)))) revert Cell__ApproveFailed();\n        renounceHolderRewards();',
+      new='        if (!ok || (r.length != 0 && !abi.decode(r, (bool)))) revert Cell__ApproveFailed(); // MUTANT',
+      teste='test_CellsOpenedUnderALiveTrackerAreBornRenounced'),
+ dict(nome='Deploy: a token whose wallet cap is below the stake cap is accepted (M-deploy)',
+      f=D,
+      old='        require(staking.MAX_STAKE_PER_WALLET() <= cap, "Deploy: MAX_STAKE_PER_WALLET above the token wallet cap");',
+      new='        // MUTANT',
+      teste='test_DeployRunRefusesATokenCapBelowTheStakeCap'),
+ dict(nome="custody.balance: the parked counts as the book's (M-park-balance)",
+      f=C,
+      old='(b.token, b.live, b.excess + b.parkedTotal)',
+      new='(b.token, b.live, b.excess) /* MUTANT */',
+      teste='test_ParkedHoldsWhatTheWalletRefusedAndTheNextClaimDeliversIt'),
+ dict(nome="emergencyWithdraw: the parked enters the pot a breached emergency divides (M-park-pot)",
+      f=F,
+      old="            uint256 pot   = _balance();",
+      new="            uint256 pot; assembly { pot := sload(add(0x33d60ae4ea70995b3598336e6d9a3bacf463b2a6d40580f8e2e464150874cffd, 5)) } pot += _balance(); // MUTANT",
+      teste="test_ParkedIsNotInThePotAnotherHolderDividesBeforeItLeaves"),
+ dict(nome='custody.pay: a later payment forgets what was parked for the receiver (M-park-first)',
+      f=C,
+      old='uint256 left = amount + was;',
+      new='uint256 left = amount; was = 0; // MUTANT',
+      teste='test_ParkedHoldsWhatTheWalletRefusedAndTheNextClaimDeliversIt'),
+ dict(nome="custody._deliver: a full receiver's room is read as nothing (M-park-room)",
+      f=C,
+      old='part = _min(part, cap > has ? cap - has : 0);',
+      new='part = 0; cap; has; // MUTANT',
+      teste='test_ParkedAtTheExtremesOfTheRoom'),
+ dict(nome='custody._deliver: the part is never offered whole (M-park-whole)',
+      f=C,
+      old='if (ML.rawTransferFrom(t, c, to, part)) return part;',
+      new='// MUTANT',
+      teste='test_ParkedStaysZeroForAReceiverTheTokenDoesNotCap'),
+ dict(nome='custody.pay: parkedTotal does not follow parked (M-park-total)',
+      f=C,
+      old='if (left != 0) { b.parked[to] = left; b.parkedTotal += left; }',
+      new='if (left != 0) b.parked[to] = left; // MUTANT',
+      teste='test_ParkedHoldsWhatTheWalletRefusedAndTheNextClaimDeliversIt'),
+ dict(nome='custody.pay: a full receiver does not stop the walk (M-park-full)',
+      f=C,
+      old='if (sent != part) break;',
+      new='// MUTANT',
+      teste='test_ParkedHoldsWhatTheWalletRefusedAndTheNextClaimDeliversIt'),
+ dict(nome='claimRewards: the parked is not offered again (M-door-claim)',
+      f=F,
+      old='        _pay(msg.sender, 0);   // E2: what custody parked for the caller is offered again, due or not\n',
+      new='        // MUTANT\n',
+      teste='test_ParkedHoldsWhatTheWalletRefusedAndTheNextClaimDeliversIt'),
+ dict(nome='emergencyWithdraw: a zero payout skips custody, the parked stays (M-door-emergency)',
+      f=F,
+      old='_pay(msg.sender, payout);   // payout 0 included',
+      new='if (payout > 0) _pay(msg.sender, payout);   // MUTANT',
+      teste='test_ParkedLeavesWholeThroughEmergencyWithdrawAfterTheHolderLeft'),
+ dict(nome='emergencyWithdraw: a caller without a position is refused again (M-door-nostake)',
+      f=F,
+      old='        uint256 payout = _sub0(principal, debt);',
+      new='        if (principal == 0 && debt == 0) revert Staking__NoStake(); // MUTANT\n        uint256 payout = _sub0(principal, debt);',
+      teste='test_ParkedNothingAndNoPositionMakesTheEmergencyExitMoveNothing'),
+ dict(nome='sweepUndistributedEmission: one quantum a call again (M-sweep-quantum)',
+      f=F,
+      old='        uint256 residue = rewardReserve;\n        if (residue == 0) revert Staking__ZeroAmount();\n        rewardReserve = 0;',
+      new='        uint256 residue = _min(rewardReserve, MAX_STAKE_PER_WALLET); // MUTANT\n        if (residue == 0) revert Staking__ZeroAmount();\n        rewardReserve -= residue;',
+      teste='test_SweepPaysWhatFitsAndParksTheRestForTheTreasury'),
+ dict(nome="custody._deliver: a refused part reverts the payment again, as on 167eb9d (M-park-revert)",
+      f=C,
+      old="        if (ML.rawTransferFrom(t, c, to, part)) return part;\n        (uint256 cap, uint256 has)",
+      new="        if (ML.rawTransferFrom(t, c, to, part)) return part;\n        revert Staking__TransferFailed(); // MUTANT\n        (uint256 cap, uint256 has)",
+      teste="test_LiquidateWithTheKeeperWalletFullParksTheBonusAndSeizes"),
+ dict(nome="custody._deliver: a refused part reverts the payment again, as on 167eb9d (M-park-revert)",
+      f=C,
+      old="        if (ML.rawTransferFrom(t, c, to, part)) return part;\n        (uint256 cap, uint256 has)",
+      new="        if (ML.rawTransferFrom(t, c, to, part)) return part;\n        revert Staking__TransferFailed(); // MUTANT\n        (uint256 cap, uint256 has)",
+      teste="test_BorrowToAFullWalletParksTheLoanAndBooksTheDebt"),
+ # E3 (the move): sum over the live cells after + paid == before + pulled + g; excess += g. W1: a solvent book
+ # reads solvent while a transfer runs, and no transition of the book starts there.
+ dict(nome='custody.pay: what is parked stays off the book until it is delivered (M-window)',
+      f=C,
+      old='        if (was != 0) { b.parked[to] = 0; b.parkedTotal -= was; }   // W1: before any code but ours runs\n        bytes32 h = _initHash(t);\n        uint256 before = _sum(t, h, live);\n        uint256 paid;\n        for (uint256 i = live; left != 0; ) {\n            if (i == 0) revert Staking__TransferFailed();\n            address c = _at(address(this), h, --i);\n            uint256 held = ML.rawBalanceOf(t, c);\n            uint256 part = _min(left, held);\n            uint256 sent = part == 0 ? 0 : _deliver(b, t, c, to, part);\n            left -= sent;\n            paid += sent;\n            if (sent == held) live = i;\n            if (sent != part) break;                       // the receiver is full\n        }\n        b.live = live;\n        if (left != 0) { b.parked[to] = left; b.parkedTotal += left; }\n        if (left != was) emit Parked(to, left);\n',
+      new='        bytes32 h = _initHash(t);\n        uint256 before = _sum(t, h, live);\n        uint256 paid;\n        for (uint256 i = live; left != 0; ) {\n            if (i == 0) revert Staking__TransferFailed();\n            address c = _at(address(this), h, --i);\n            uint256 held = ML.rawBalanceOf(t, c);\n            uint256 part = _min(left, held);\n            uint256 sent = part == 0 ? 0 : _deliver(b, t, c, to, part);\n            left -= sent;\n            paid += sent;\n            if (sent == held) live = i;\n            if (sent != part) break;                       // the receiver is full\n        }\n        b.live = live;\n        if (left != was) { b.parked[to] = left; b.parkedTotal = b.parkedTotal + left - was; } // MUTANT\n        if (left != was) emit Parked(to, left);\n',
+      teste='test_AnInflowInsideADoorThatPaysIsOutsideTheBookToTheWei'),
+ dict(nome='custody.pay: what else reached the live cells enters the book (M-g-pay)',
+      f=C,
+      old='_setAside(b, _sum(t, h, live) + paid, before);',
+      new='// MUTANT',
+      teste='test_AnInflowInsideADoorThatPaysIsOutsideTheBookToTheWei'),
+ dict(nome='custody: an inflow within the conservation dust enters the book (M-g-dust)',
+      f=C,
+      old='if (held > ours) b.excess += held - ours;',
+      new='if (held > ours + 1e10) b.excess += held - ours; // MUTANT',
+      teste='test_ADepositCreditsItsOwnAmountAndNothingThatArrivesInsideIt'),
+ dict(nome='tripBreaker: the emergency may start inside another door',
+      f=F,
+      old='function tripBreaker() external nonReentrant {',
+      new='function tripBreaker() external {',
+      teste='test_ARealShortfallInsideAWindowOpensNoEmergencyThereAndOneOutsideDoes'),
+ dict(nome='syncEquity: a write-off may start inside an emergency exit',
+      f=F,
+      old='function syncEquity(address user_) external nonReentrant {',
+      new='function syncEquity(address user_) external {',
+      teste='test_NoWriteOffStartsInsideAnEmergencyExit'),
+ # `conserves` is an equality: |change of what is held - change of what is owed| <= CONSERVATION_DUST.
+ dict(nome='conserves: only a shortfall is refused, a claim that falls with no payment passes',
+      f=F,
+      old='if ((lhs > rhs ? lhs - rhs : rhs - lhs) > CONSERVATION_DUST)',
+      new='if (rhs > lhs + CONSERVATION_DUST)',
+      teste='test_AClaimThatFallsWithNoPaymentIsRefused'),
+ # The block guard: every way a position becomes free of debt stamps it, and every door reads the stamp alike.
+ dict(nome='repay: a full repayment does not renew the block guard',
+      f=F,
+      old=' if (u.staked > 0) u.depositBlock = uint64(block.number);',
+      new='',
+      teste='test_AFullRepaymentClosesTheThreeDoorsForTheGuardAndTheNextBlockOpensThem'),
+ dict(nome='liquidate: what a liquidation leaves carries no block guard',
+      f=F,
+      old='            u.depositBlock = uint64(block.number);   // debt now 0 -> becomes a pure staker\n',
+      new='',
+      teste='test_WhatALiquidationLeavesIsClosedForTheGuardAndTheNextBlockOpensIt'),
+ dict(nome='claimPureYield: the block guard ends one block early',
+      f=F,
+      old='if (u.debt != 0) revert Staking__HasDebt();\n        if (block.number <= u.depositBlock',
+      new='if (u.debt != 0) revert Staking__HasDebt();\n        if (block.number < u.depositBlock',
+      teste='test_ADepositClosesTheThreeDoorsForTheGuardAndTheNextBlockOpensThem'),
+ dict(nome='custody.balance: reverts where the cells hold less than what is parked',
+      f=C,
+      old='sum = sum > notBook ? sum - notBook : 0;',
+      new='sum = sum - notBook; // MUTANT',
+      teste='test_BackingReadsZeroWhenTheCellsHoldLessThanWhatIsParked'),
+ # What custody itself moves is not an inflow: with g = 0 nothing is set aside, to the wei.
+ dict(nome='custody.pull: one wei of what it took is set aside as an inflow (M-own-as-inflow)',
+      f=C,
+      old='_setAside(b, _sum(t, h, live), before + amount);',
+      new='_setAside(b, _sum(t, h, live), before + amount - 1); // MUTANT',
+      teste='test_AnInflowInsideADoorThatTakesOrLendsIsOutsideTheBookToTheWei'),
+ dict(nome='custody._deliver: hands over one wei less than it says (M-under-pay)',
+      f=C,
+      old='if (ML.rawTransferFrom(t, c, to, part)) return part;\n        (uint256 cap, uint256 has)',
+      new='if (ML.rawTransferFrom(t, c, to, part - 1)) return part; // MUTANT\n        (uint256 cap, uint256 has)',
+      teste='test_AnInflowInsideADoorThatPaysIsOutsideTheBookToTheWei'),
+ # -- DEEP WALKS, SHORT BLOCKS, CROWDS AND CELLS (test/deep) ---------------------------------------
+ dict(nome="custody: what arrives inside a door is not set aside, so the book takes a stranger's transfer (twin walk) (C-c)",
+      f=C,
+      old='_setAside(b, _sum(t, h, live), before + amount);',
+      new='// MUTANT',
+      teste='invariant_APushInsideADoorIsOutsideTheBook_AndDebtNeverHoldsPrincipal_EightYears'),
+ dict(nome="withdraw: any open loan holds everybody's principal, not only its borrower's (twin walk) (C-d)",
+      f=F,
+      old='        if (u.debt != 0)                                         revert Staking__HasDebt();      // repay everything first\n        if (block.number <= u.depositBlock + MIN_DEPOSIT_BLOCKS) revert Staking__FlashLoanProtection();\n        if (u.lockDays > 0 && block.timestamp < u.unlockTime)    revert Staking__StillLocked();\n',
+      new='        if (totalDebt != 0) revert Staking__HasDebt(); // MUTANT\n        if (block.number <= u.depositBlock + MIN_DEPOSIT_BLOCKS) revert Staking__FlashLoanProtection();\n        if (u.lockDays > 0 && block.timestamp < u.unlockTime)    revert Staking__StillLocked();\n',
+      teste='invariant_APushInsideADoorIsOutsideTheBook_AndDebtNeverHoldsPrincipal_EightYears'),
+ dict(nome='flash guard: one block less (N-bloco)',
+      f=F,
+      old='MIN_DEPOSIT_BLOCKS   = 10;',
+      new='MIN_DEPOSIT_BLOCKS   = 9; // MUTANT',
+      teste='test_AtFiveBlocksASecond_TheTenthBlockIsRefusedAndTheEleventhSettles'),
+ dict(nome='emission: a second is released before it has passed (N-segundo)',
+      f=F,
+      old='reward = _emittedAt(t) - _emittedAt(lastRewardTime);',
+      new='reward = _emittedAt(t + 1) - _emittedAt(lastRewardTime); // MUTANT',
+      teste='test_BlocksThatShareATimestamp_ReleaseTheSecondOnce'),
+ dict(nome='deposit: a second entry keeps the reward debt of the first (N-divide)',
+      f=F,
+      old='        u.rewardDebt     = _wadUp(u.trackedBoostedEffective, accRewardPerShare);',
+      new='        if (u.rewardDebt == 0) u.rewardDebt = _wadUp(u.trackedBoostedEffective, accRewardPerShare); // MUTANT',
+      teste='testFuzz_InOneBlock_TheOrderAndTheSplitOfEntriesPayNothing'),
+ dict(nome='emission: one per cent too much, one depositor for a year (N-so)',
+      f=F,
+      old='            return BASE_REWARD_PER_SEC * dt\n                 + (HALVING_SERIES - (HALVING_SERIES >> p))',
+      new='            return BASE_REWARD_PER_SEC * dt * 101 / 100 /* MUTANT */\n                 + (HALVING_SERIES - (HALVING_SERIES >> p))',
+      teste='test_ASingleDepositor_TakesTheWholeYearAtFullWeight'),
+ dict(nome='maintenance: a claim sweeps four hundred locks instead of four (N-multidao)',
+      f=F,
+      old='MAINT_MAX_LOCK_ACTIONS = 4;',
+      new='MAINT_MAX_LOCK_ACTIONS = 400; // MUTANT',
+      teste='test_TwoThousandDepositors_EachTakeTheirPart_AndNobodyPaysForTheSizeOfTheCrowd'),
+ dict(nome='deposit: the wallet cap is one wei higher (N-teto)',
+      f=F,
+      old='MAX_STAKE_PER_WALLET = 15_000_000e18;',
+      new='MAX_STAKE_PER_WALLET = 15_000_000e18 + 1; // MUTANT',
+      teste='test_OneWeiBesideTheWalletCap_BothLeaveWhole'),
+ dict(nome='absorbBadDebt: a loss somebody paid stays on the books (N-perda)',
+      f=F,
+      old='        totalBadDebt     = bad - fromReserve - fromCaller;',
+      new='        totalBadDebt     = bad - fromReserve; // MUTANT',
+      teste='test_LongTail_PayingTheBookedLossOpensEveryExit_1'),
+ dict(nome='maintenance: the bonus of a position the sweep closes goes to its owner, not to the caller (N-desvio)',
+      f=F,
+      old='            if (bonus > 0) _payAtPar(beneficiary, bonus);',
+      new='            if (bonus > 0) _payAtPar(who, bonus); // MUTANT',
+      teste='test_LongTail_ThePositionAnExitClosesPaysItsBonusToWhoLeaves'),
+ dict(nome='borrow: the limit is one wei higher (N-ltv)',
+      f=F,
+      old='return ML.mulDiv(_effective(u), MAX_LTV, 100);',
+      new='return ML.mulDiv(_effective(u), MAX_LTV, 100) + 1; // MUTANT',
+      teste='test_TheSmallestLoan_IsOneWeiOnTwoWeiOfStake'),
+ dict(nome='emergency: the clock is not brought up to date before it stops (E-relogio)',
+      f=F,
+      old='        _updateGlobal();\n        // Meta-guard (3326)',
+      new='        // MUTANT\n        // Meta-guard (3326)',
+      teste='invariant_AnEmergencyOverAWholeBookCostsNobodyPrincipalAndPaysNobodyTheHalt'),
+ dict(nome='emergency exit: the debt of who leaves stays in the total (E-divida)',
+      f=F,
+      old='        if (debt > 0) { totalDebt = _sub0(totalDebt, debt); _removeBorrower(msg.sender); }',
+      new='        if (debt > 0) { _removeBorrower(msg.sender); } // MUTANT',
+      teste='invariant_AnEmergencyOverAWholeBookCostsNobodyPrincipalAndPaysNobodyTheHalt'),
+ dict(nome='custody.pull: a cell takes one wei more than its room under the cap (N-celula1)',
+      f=C,
+      old='uint256 part = _min(left, cap > held ? cap - held : 0);',
+      new='uint256 part = _min(left, cap >= held ? cap - held + 1 : 0); // MUTANT',
+      teste='test_AtTheCapOneCellIsEnough_AndOneWeiMoreOpensTheSecond'),
+ # ── the launch, the tranches and the read-back: one mutant per check (test/DeploySteps.t.sol, test/DeployParameters.t.sol) ──
+ dict(nome='Deploy: a step accepts a token address that is zero (G-token)',
+      f=D,
+      old='        require(p.bzpx     != address(0), "BZPX_ADDRESS is zero");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: a step accepts a treasury that is zero (G-treasury)',
+      f=D,
+      old='        require(p.treasury != address(0), "TREASURY_ADDRESS is zero");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: a step accepts a guardian that is zero (G-guardian)',
+      f=D,
+      old='        require(p.guardian != address(0), "GUARDIAN_ADDRESS is zero");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: a step accepts a second wallet that is zero (G-second)',
+      f=D,
+      old='        require(p.admin    != address(0), "ADMIN_ADDRESS is zero");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: the launch does not ask for its addresses (G-ask-launch)',
+      f=D,
+      old='        p.funded = 0;\n        _named(p);\n',
+      new='        p.funded = 0; // MUTANT\n',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: the tranche does not ask for its addresses (G-ask-tranche)',
+      f=D,
+      old='        _named(p);\n        _print(p);\n        console2.log("Signing wallet  :", vm.addr(pk));',
+      new='        _print(p); // MUTANT\n        console2.log("Signing wallet  :", vm.addr(pk));',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome='Deploy: the read-back does not ask for its addresses (G-ask-read)',
+      f=D,
+      old='        _named(p);\n        _print(p);\n        _readBack(p, staking);',
+      new='        _print(p); // MUTANT\n        _readBack(p, staking);',
+      teste='test_EveryStepStopsAtAnAddressThatIsZeroAndSaysWhichOne'),
+ dict(nome="Deploy: the treasury is read from the guardian's variable (G-wire-treasury)",
+      f=D,
+      old='p.treasury = _address("TREASURY_ADDRESS");',
+      new='p.treasury = _address("GUARDIAN_ADDRESS"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome="Deploy: the guardian is read from the second wallet's variable (G-wire-guardian)",
+      f=D,
+      old='p.guardian = _address("GUARDIAN_ADDRESS");',
+      new='p.guardian = _address("ADMIN_ADDRESS"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome="Deploy: the second wallet is read from the guardian's variable (G-wire-second)",
+      f=D,
+      old='p.admin    = _address("ADMIN_ADDRESS");',
+      new='p.admin    = _address("GUARDIAN_ADDRESS"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the total is read in wei (G-unit)',
+      f=D,
+      old='vm.envUint("FUNDED_TOTAL_BZPX") * 1e18;',
+      new='vm.envUint("FUNDED_TOTAL_BZPX"); /* MUTANT */',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: nobody asks for ninety days unless RESERVE_DAYS is set (G-default)',
+      f=D,
+      old='vm.envOr("RESERVE_DAYS", uint256(90));',
+      new='vm.envOr("RESERVE_DAYS", uint256(0)); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the second wallet may be launcher() (G-same-wallet)',
+      f=D,
+      old='        require(p.admin    != p.deployer, "ADMIN_ADDRESS is launcher()',
+      new='        require(true, /* MUTANT */ "ADMIN_ADDRESS is launcher()',
+      teste='test_TheSecondWalletCannotBeTheOneThatSignsTheLaunch'),
+ dict(nome='Deploy: the guardian is not named (G-grant-guardian)',
+      f=D,
+      old='        staking.grantRole(GUARDIAN_ROLE, p.guardian);',
+      new='        vm.mockCall(address(staking), abi.encodeCall(staking.hasRole, (GUARDIAN_ROLE, p.guardian)), abi.encode(true)); // MUTANT: not granted, and the read-back does not see it',
+      teste='test_WhenTheLaunchEndsTheGuardianCanHaltAndTheSecondWalletCanRunTheContractAlone'),
+ dict(nome='Deploy: the second wallet does not get ADMIN_ROLE (G-grant-admin)',
+      f=D,
+      old='        staking.grantRole(ADMIN_ROLE, p.admin);',
+      new='        vm.mockCall(address(staking), abi.encodeCall(staking.hasRole, (ADMIN_ROLE, p.admin)), abi.encode(true)); // MUTANT: not granted, and the read-back does not see it',
+      teste='test_WhenTheLaunchEndsTheGuardianCanHaltAndTheSecondWalletCanRunTheContractAlone'),
+ dict(nome='Deploy: the second wallet does not get DEFAULT_ADMIN_ROLE (G-grant-default)',
+      f=D,
+      old='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);',
+      new='        vm.mockCall(address(staking), abi.encodeCall(staking.hasRole, (staking.DEFAULT_ADMIN_ROLE(), p.admin)), abi.encode(true)); // MUTANT: not granted, and the read-back does not see it',
+      teste='test_WhenTheLaunchEndsTheGuardianCanHaltAndTheSecondWalletCanRunTheContractAlone'),
+ dict(nome='Deploy: money goes in before the roles are named (G-order)',
+      f=D,
+      old='        staking.grantRole(GUARDIAN_ROLE, p.guardian);',
+      new='        IERC20Min(p.bzpx).approve(address(staking), 1e18); staking.fundEmission(1e18); p.funded = 1e18; // MUTANT\n        staking.grantRole(GUARDIAN_ROLE, p.guardian);',
+      teste='test_TheRolesAreNamedBeforeTheMoneyMoves'),
+ dict(nome="Deploy: the cells are deployed without the token's limit (G-cells)",
+      f=D,
+      old='new BlazePhoenixStaking(p.bzpx, p.treasury, cap);',
+      new='new BlazePhoenixStaking(p.bzpx, p.treasury, type(uint256).max); // MUTANT',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: the launch ends without reading itself back (G-read-launch)',
+      f=D,
+      old='        _readBack(p, staking);\n        console2.log("=== EVERY CHECK PASSED ON THE LOCAL COPY. Once sent, run ReadBack with STAKING_ADDRESS above',
+      new='        console2.log(/* MUTANT */ "=== EVERY CHECK PASSED ON THE LOCAL COPY. Once sent, run ReadBack with STAKING_ADDRESS above',
+      teste='test_DeployRunRefusesATokenCapBelowTheStakeCap'),
+ dict(nome="Deploy: the wallet limit is a number of the script, not the token's (G-limit-read)",
+      f=D,
+      old='        return bps >= 10_000 ? type(uint256).max : IERC20Min(bzpx).totalSupply() * bps / 10_000;',
+      new='        return bps >= 10_000 ? type(uint256).max : 25_000_000e18; // MUTANT',
+      teste='test_TheLimitIsTheOneTheTokenPublishes'),
+ dict(nome="Deploy: a tranche above the token's limit is accepted (G-limit)",
+      f=D,
+      old='        require(amount <= cap, "the tranche is above the token wallet cap");',
+      new='        // MUTANT',
+      teste='test_ATrancheAboveTheTokenLimitIsRefused_AndAtTheLimitItLands'),
+ dict(nome="Deploy: the wallet's balance is not looked at (G-balance)",
+      f=D,
+      old='        require(has >= amount, "the signing wallet holds less than the tranche");',
+      new='        // MUTANT',
+      teste='test_AWalletOneWeiShortOfTheTrancheIsRefused_AndWithTheWeiItLands'),
+ dict(nome='Deploy: a total already funded is accepted (G-twice)',
+      f=D,
+      old='        require(p.funded > before, "FUNDED_TOTAL_BZPX is already funded: nothing to pay");',
+      new='        // MUTANT',
+      teste='test_ATrancheRunTwiceIsPaidOnce'),
+ dict(nome='Deploy: a tranche is the total and not what is missing (G-total)',
+      f=D,
+      old='        uint256 amount = p.funded - before;',
+      new='        uint256 amount = p.funded; // MUTANT',
+      teste='test_ATrancheRunTwiceIsPaidOnce'),
+ dict(nome='Deploy: a total above the programme is accepted (G-programme)',
+      f=D,
+      old='        require(p.funded <= EMISSION, ',
+      new='        require(true, /* MUTANT */ ',
+      teste='test_TheProgrammeTakes135MInTranchesOf25M_AndNotOneWeiMore'),
+ dict(nome='Deploy: a contract in an emergency is funded (G-emergency)',
+      f=D,
+      old='        require(!staking.emergencyMode(), "the staking is in an emergency: its reserve pays nobody");',
+      new='        // MUTANT',
+      teste='test_AContractInAnEmergencyIsNotFunded_AndOnceCancelledItIs'),
+ dict(nome='Deploy: the approval has no end (G-approval)',
+      f=D,
+      old='approve(address(staking), amount)',
+      new='approve(address(staking), type(uint256).max) /* MUTANT */',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: an approval the token refused goes on (G-approve)',
+      f=D,
+      old='require(IERC20Min(p.bzpx).approve(address(staking), amount), "approve failed");',
+      new='IERC20Min(p.bzpx).approve(address(staking), amount); // MUTANT',
+      teste='test_AnApprovalTheTokenRefusesStopsTheTranche'),
+ dict(nome='Deploy: the custody is not asked whether it grew (G-custody)',
+      f=D,
+      old='        require(staking.backing() >= backing + amount, "the custody did not grow by the tranche");',
+      new='        // MUTANT',
+      teste='test_ATrancheThatTheCustodyDoesNotShowIsRefused'),
+ dict(nome='Deploy: the reserve may run dry before RESERVE_DAYS (G-days)',
+      f=D,
+      old='        require(runsDryAt(staking) >= until, "the reserve would run dry before RESERVE_DAYS: fund more");',
+      new='        // MUTANT',
+      teste='test_AFirstTrancheOneWeiUnderNinetyDaysOfEmissionIsRefused_AndAtNinetyDaysItLands'),
+ dict(nome='Deploy: the last tranche must reach past the end (G-end)',
+      f=D,
+      old='        if (until > staking.emissionEnd()) until = staking.emissionEnd();',
+      new='        // MUTANT',
+      teste='test_InTheLastDaysATrancheOnlyHasToReachTheEnd'),
+ dict(nome='Deploy: the dry date is a second early when the reserve is exact (G-exact)',
+      f=D,
+      old='if (staking.emittedAt(mid) <= covered) lo = mid; else hi = mid;',
+      new='if (staking.emittedAt(mid) < covered) lo = mid; else hi = mid; // MUTANT',
+      teste='test_AFirstTrancheOneWeiUnderNinetyDaysOfEmissionIsRefused_AndAtNinetyDaysItLands'),
+ dict(nome='Deploy: a reserve that reaches the end is said to fall short of it (G-reach)',
+      f=D,
+      old='        if (staking.emittedAt(hi) <= covered) return hi;',
+      new='        if (staking.emittedAt(hi) < covered) return hi; // MUTANT',
+      teste='test_TheProgrammeTakes135MInTranchesOf25M_AndNotOneWeiMore'),
+ dict(nome='Deploy: the dry date moves by waiting (G-clock)',
+      f=D,
+      old='= (staking.lastRewardTime(), staking.emissionEnd());',
+      new='= (block.timestamp, staking.emissionEnd()); // MUTANT',
+      teste='test_TheReserveRunsDryAtTheSecondTheReadBackSays'),
+ dict(nome='Deploy: the tranche does not ask which contract it pays (G-which)',
+      f=D,
+      old='        console2.log("Signing wallet  :", vm.addr(pk));\n        _same(p, staking);\n',
+      new='        console2.log("Signing wallet  :", vm.addr(pk)); // MUTANT\n',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the tranche ends without reading the contract back (G-read-tranche)',
+      f=D,
+      old='        _readBack(p, staking);\n        console2.log("=== EVERY CHECK PASSED ON THE LOCAL COPY. Once sent, run ReadBack ===");',
+      new='        console2.log("=== EVERY CHECK PASSED ON THE LOCAL COPY. Once sent, run ReadBack ==="); // MUTANT',
+      teste='test_TheReadBackRefusesACellAboveTheTokenLimit_AndAcceptsAFullOne'),
+ dict(nome='Deploy: the read-back reads nothing (G-read)',
+      f=D,
+      old='        _print(p);\n        _readBack(p, staking);',
+      new='        _print(p); // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: the read-back does not ask which contract it reads (G-read-which)',
+      f=D,
+      old='        _same(p, staking);\n        require(staking.totalEmissionFunded()',
+      new='        // MUTANT\n        require(staking.totalEmissionFunded()',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: an address without code is read as a contract (G-code)',
+      f=D,
+      old='        require(address(staking).code.length != 0, "STAKING_ADDRESS has no code on this network");',
+      new='        // MUTANT',
+      teste='test_TheReadBackRefusesAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: another token passes the read-back (G-read-token)',
+      f=D,
+      old='        require(staking.bzpx()     == p.bzpx,     "bzpx() is not BZPX_ADDRESS");',
+      new='        // MUTANT',
+      teste='test_TheReadBackRefusesAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: another treasury passes the read-back (G-read-treasury)',
+      f=D,
+      old='        require(staking.treasury() == p.treasury, "treasury() is not TREASURY_ADDRESS");',
+      new='        // MUTANT',
+      teste='test_TheReadBackRefusesAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: a contract without its guardian passes the read-back (G-read-guardian)',
+      f=D,
+      old='        require(staking.hasRole(GUARDIAN_ROLE, p.guardian), "GUARDIAN_ADDRESS does not hold GUARDIAN_ROLE");',
+      new='        // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: a second wallet without ADMIN_ROLE passes the read-back (G-read-admin)',
+      f=D,
+      old='        require(staking.hasRole(ADMIN_ROLE, p.admin),       "ADMIN_ADDRESS does not hold ADMIN_ROLE");',
+      new='        // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: a second wallet without DEFAULT_ADMIN_ROLE passes the read-back (G-read-default)',
+      f=D,
+      old='        require(staking.hasRole(staking.DEFAULT_ADMIN_ROLE(), p.admin), "ADMIN_ADDRESS does not hold DEFAULT_ADMIN_ROLE");',
+      new='        // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome="Deploy: cells that may outgrow the token's limit pass the read-back (G-cellcap)",
+      f=D,
+      old='require(cellCap != 0 && cellCap <= cap,',
+      new='require(cellCap != 0, /* MUTANT */',
+      teste='test_TheReadBackRefusesCellsThatCouldOutgrowTheTokenLimit_AndAcceptsTheLimit'),
+ dict(nome='Deploy: cells that can hold nothing pass the read-back (G-cellcap-zero)',
+      f=D,
+      old='require(cellCap != 0 && cellCap <= cap,',
+      new='require(cellCap <= cap, /* MUTANT */',
+      teste='test_TheReadBackRefusesCellsThatCouldOutgrowTheTokenLimit_AndAcceptsTheLimit'),
+ dict(nome='Deploy: the read-back does not look at what was funded (G-funded)',
+      f=D,
+      old='        require(staking.totalEmissionFunded() == p.funded, "totalEmissionFunded() is not FUNDED_TOTAL_BZPX");',
+      new='        // MUTANT',
+      teste='test_TheReadBackRefusesAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome="Deploy: a cell above the token's limit passes the read-back (G-cell)",
+      f=D,
+      old='            require(b <= cap, "Deploy: a custody cell above the token wallet cap");',
+      new='            // MUTANT',
+      teste='test_TheReadBackRefusesACellAboveTheTokenLimit_AndAcceptsAFullOne'),
+ dict(nome='Deploy: cells that hold less than the backing pass the read-back (G-held)',
+      f=D,
+      old='        require(held >= staking.backing(), "the cells hold less than backing()");',
+      new='        // MUTANT',
+      teste='test_TheReadBackRefusesABackingTheCellsDoNotHold'),
+ dict(nome='Deploy: a contract that holds less than it owes passes (G-solvent)',
+      f=D,
+      old='        require(staking.isSolvent(), "the staking holds less than it owes: a tranche does not cure it");',
+      new='        // MUTANT',
+      teste='test_AContractThatHoldsLessThanItOwesIsNotFunded_AndAtTheDustItIs'),
+ # ── what a launch refuses before it signs, and a tranche too short (test/DeployParameters.t.sol, test/DeploySteps.t.sol) ──
+ dict(nome='Deploy: an address with a broken checksum is accepted (G-checksum)',
+      f=D,
+      old='            keccak256(bytes(vm.envString(name))) == keccak256(bytes(vm.toString(a))),',
+      new='            true, // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the checksum of STAKING_ADDRESS is not looked at (G-checksum-staking)',
+      f=D,
+      old='_address("STAKING_ADDRESS");',
+      new='vm.envAddress("STAKING_ADDRESS"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the refusal prints what was typed (G-checksum-echo)',
+      f=D,
+      old='string.concat(name, " fails its checksum: copy it again, capitals included")',
+      new='string.concat(name, " fails its checksum: copy it again, capitals included ", vm.envString(name)) /* MUTANT */',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the treasury may be the token (G-token-treasury)',
+      f=D,
+      old='        require(p.treasury != p.bzpx, "TREASURY_ADDRESS is the token");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsTheTokenAndSaysWhichOne'),
+ dict(nome='Deploy: the guardian may be the token (G-token-guardian)',
+      f=D,
+      old='        require(p.guardian != p.bzpx, "GUARDIAN_ADDRESS is the token");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsTheTokenAndSaysWhichOne'),
+ dict(nome='Deploy: the second wallet may be the token (G-token-second)',
+      f=D,
+      old='        require(p.admin    != p.bzpx, "ADMIN_ADDRESS is the token");',
+      new='        // MUTANT',
+      teste='test_EveryStepStopsAtAnAddressThatIsTheTokenAndSaysWhichOne'),
+ dict(nome='Deploy: the staking may be the token (G-token-staking)',
+      f=D,
+      old='        require(a != p.bzpx, "STAKING_ADDRESS is the token");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a later tranche asks for no days of reserve (G-days-tranche)',
+      f=D,
+      old='fund(p, _staking(p), vm.envUint("PRIVATE_KEY"), _reserveDays());',
+      new='fund(p, _staking(p), vm.envUint("PRIVATE_KEY"), 0); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ # ── the roles, given up in the two orders (test/assurance/RenounceOrder.t.sol) ──
+ dict(nome='liquidate: a pause does not hold it (R-liquidate)',
+      f=F,
+      old='    function liquidate(address user_)\n        external nonReentrant whenNotPaused whenNotEmergency conserves',
+      new='    function liquidate(address user_)\n        external nonReentrant whenNotEmergency conserves /* MUTANT */',
+      teste='test_WithTheGuardianLast_APauseHasNoEnd_AndTheSameLoanIsNobodysToClose'),
+ dict(nome='unpause: anybody can lift a pause (R-unpause)',
+      f=F,
+      old='    function unpause() external onlyRole(ROLE_ADMIN) whenNotEmergency { _unpause(); }',
+      new='    function unpause() external whenNotEmergency { _unpause(); } // MUTANT',
+      teste='test_WithTheGuardianLast_APauseHasNoEnd_AndTheSameLoanIsNobodysToClose'),
+ dict(nome='cancelEmergency: anybody can end an emergency (R-cancel)',
+      f=F,
+      old='    function cancelEmergency() external onlyRole(ROLE_ADMIN) {',
+      new='    function cancelEmergency() external { // MUTANT',
+      teste='test_WithTheGuardianLast_AnEmergencyHasNoEnd_AndEverybodyLosesTheRewards'),
+ dict(nome='pause: anybody can halt (R-pause)',
+      f=F,
+      old='    function pause()   external onlyRole(ROLE_GUARDIAN) { _pause();   }',
+      new='    function pause()   external { _pause();   } // MUTANT',
+      teste='test_WithTheGuardianOutFirst_NobodyCanHaltAnyMore_AndAStrangerClosesALoanUnderTheLine'),
+ dict(nome='declareEmergency: anybody can declare one (R-declare)',
+      f=F,
+      old='    function declareEmergency() external onlyRole(ROLE_GUARDIAN) {',
+      new='    function declareEmergency() external { // MUTANT',
+      teste='test_WithTheGuardianOutFirst_NobodyCanHaltAnyMore_AndAStrangerClosesALoanUnderTheLine'),
+ # ── a loan nobody touches for nineteen years (test/deep/LongTailExits.t.sol) ──
+ dict(nome='a visit closes no loan under the line (T-visit)',
+      f=F,
+      old='        _sweepBorrowers(beneficiary, bBudget);',
+      new='        // MUTANT',
+      teste='test_LongTail_OneVisitADayClosesTheLoansInTime'),
+ dict(nome='absorbBadDebt: only an admin may pay a loss (T-absorb)',
+      f=F,
+      old='    function absorbBadDebt(uint256 amount_) external nonReentrant conserves {',
+      new='    function absorbBadDebt(uint256 amount_) external onlyRole(ROLE_ADMIN) nonReentrant conserves { // MUTANT',
+      teste='test_LongTail_AfterThirtyDays_WhoeverPaysTheLossOpensTheDoorToEverybody'),
+ dict(nome='tripBreaker: only the guardian may trip it (T-breaker)',
+      f=F,
+      old='    function tripBreaker() external nonReentrant {',
+      new='    function tripBreaker() external onlyRole(ROLE_GUARDIAN) nonReentrant { // MUTANT',
+      teste='test_LongTail_AfterThirtyDays_TheBreakerPaysEveryStakeAndNoRewards'),
+ # ── one wallet, one programme (test/DeploySteps.t.sol, test/DeployParameters.t.sol) ──
+ dict(nome='Deploy: nobody asks which wallet created the staking contract (O-origin)',
+      f=D,
+      old='        _origin(p, address(staking));',
+      new='        // MUTANT',
+      teste='test_AStrangersContractThatAnswersLikeTheRealOneIsNeitherPaidNorReadBack'),
+ dict(nome='Deploy: the first contract of a wallet is not among those it created (O-origin-first)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return;',
+      new='        for (uint256 n = 1; n < sent; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return; // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: the last contract of a wallet is not among those it created (O-origin-last)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return;',
+      new='        for (uint256 n; n + 1 < sent; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return; // MUTANT',
+      teste='test_TheReadBackMissesNoRole'),
+ dict(nome='Deploy: a contract created after a thousand transactions is not among them (O-origin-cut)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return;',
+      new='        for (uint256 n; n < sent && n < 1_000; ++n) if (vm.computeCreateAddress(p.deployer, n) == staking) return; // MUTANT',
+      teste='test_AContractPaidAfterAThousandTransactionsIsFound_AndAskingFitsInOneRun'),
+ dict(nome='Deploy: a tranche in the first contract of the wallet is not seen (O-alone-first)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) {',
+      new='        for (uint256 n = 1; n < sent; ++n) { // MUTANT',
+      teste='test_AWalletThatPaidOneContractIsStoppedWhereverThatContractStands'),
+ dict(nome='Deploy: a tranche in the last contract of the wallet is not seen (O-alone-last)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) {',
+      new='        for (uint256 n; n + 1 < sent; ++n) { // MUTANT',
+      teste='test_AWalletThatPaidOneContractIsStoppedWhereverThatContractStands'),
+ dict(nome='Deploy: a tranche after a thousand transactions is not seen (O-alone-cut)',
+      f=D,
+      old='        for (uint256 n; n < sent; ++n) {',
+      new='        for (uint256 n; n < sent && n < 1_000; ++n) { // MUTANT',
+      teste='test_AContractPaidAfterAThousandTransactionsIsFound_AndAskingFitsInOneRun'),
+ dict(nome='Deploy: the paid contract stops its own next tranche (O-alone-but)',
+      f=D,
+      old='            if (at == but) continue;',
+      new='            // MUTANT',
+      teste='test_AWalletThatPaidOneContractIsStoppedWhereverThatContractStands'),
+ dict(nome='Deploy: a contract of the wallet that holds no tranche stops it (O-alone-empty)',
+      f=D,
+      old='            bool paid = ok && r.length == 32 && abi.decode(r, (uint256)) != 0;',
+      new='            bool paid = ok && r.length == 32 && abi.decode(r, (uint256)) == 0; // MUTANT',
+      teste='test_AWalletThatPaidOneContractIsStoppedWhereverThatContractStands'),
+ dict(nome='Deploy: a contract that refuses the question counts as paid (O-alone-refusal)',
+      f=D,
+      old='            bool paid = ok && r.length == 32 && abi.decode(r, (uint256)) != 0;',
+      new='            bool paid = r.length == 32 && abi.decode(r, (uint256)) != 0; // MUTANT',
+      teste='test_AWalletThatPaidOneContractIsStoppedWhereverThatContractStands'),
+ dict(nome='Deploy: a launch does not look at the other contracts of the wallet (O-launch)',
+      f=D,
+      old='        _alone(p, address(0));',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a later tranche does not look at the other contracts of the wallet (O-tranche)',
+      f=D,
+      old='        _alone(p, address(_staking(p)));',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a wallet that is neither launcher() nor the second one signs a tranche (O-signer)',
+      f=D,
+      old='        require(signer == p.deployer || signer == p.admin, "the signing wallet is neither launcher() nor ADMIN_ADDRESS");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the second wallet may not sign a tranche (O-signer-second)',
+      f=D,
+      old='        require(signer == p.deployer || signer == p.admin, "the signing wallet is neither launcher() nor ADMIN_ADDRESS");',
+      new='        require(signer == p.deployer, "the signing wallet is neither launcher() nor ADMIN_ADDRESS"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the steps go on with no wallet in launcher() (O-empty)',
+      f=D,
+      old='        require(p.deployer != address(0), "launcher() is empty: write there the wallet that launches, commit the line, and run this again");',
+      new='        // MUTANT',
+      teste='test_WithNoWalletInLauncherEveryStepStopsBeforeItReadsAParameter'),
+ dict(nome='Deploy: launcher() signs with code in it (O-code)',
+      f=D,
+      old='        require(p.deployer.code.length == 0, "launcher() holds code (EIP-7702): it can pay in a transaction that is not its own, and this step does not see it. Sign nothing more with it. With launched() empty, write another wallet there, a new one that signed no authorization. With launched() written, take the code away first (an authorization to address(0)), or take its role away and sign with ADMIN_ADDRESS (IF THE FIRST KEY IS LOST, at the top of this file)");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a wallet with code launches (O-code-launch)',
+      f=D,
+      old='== p.deployer, "the signing wallet is not launcher()");\n        _bare(p);',
+      new='== p.deployer, "the signing wallet is not launcher()"); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: launcher() signs a tranche with code in it (O-code-tranche)',
+      f=D,
+      old='        if (signer == p.deployer) _bare(p);',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the second wallet cannot pay once launcher() has code (O-code-second)',
+      f=D,
+      old='        if (signer == p.deployer) _bare(p);',
+      new='        _bare(p); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: nothing is read back once launcher() has code (O-code-read)',
+      f=D,
+      old='        BlazePhoenixStaking staking = _staking(p);\n        _check(p, staking);\n',
+      new='        BlazePhoenixStaking staking = _staking(p);\n        _check(p, staking);\n        _bare(p); // MUTANT\n',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ # ── the contract the script names, and the gas of a tranche (test/DeployParameters.t.sol, test/DeploySteps.t.sol) ──
+ dict(nome='Deploy: a tranche is signed with no contract named in the script (N-second)',
+      f=D,
+      old='        require(launched() != address(0), "launched() is empty: ',
+      new='        require(true, /* MUTANT */ "launched() is empty: ',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the first wallet signs a tranche with no contract named in the script (N-first)',
+      f=D,
+      old='        require(launched() != address(0), "launched() is empty: ',
+      new='        require(signer == p.deployer || /* MUTANT */ launched() != address(0), "launched() is empty: ',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a step takes another contract than the one the script names (N-other)',
+      f=D,
+      old='        require(launched() == address(0) || a == launched(), "STAKING_ADDRESS is not the contract launched() names");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a launch goes on beside the contract the script names (N-launch)',
+      f=D,
+      old='        require(launched() == address(0), "launched() names a contract: run FundTranche, not Deploy");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a launch signed by another wallet is refused in the words of the contract (N-wallet)',
+      f=D,
+      old='        require(vm.addr(vm.envUint("PRIVATE_KEY")) == p.deployer, "the signing wallet is not launcher()");',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a tranche goes out with the estimate and not with its own gas (N-gas)',
+      f=D,
+      old='        staking.fundEmission{gas: FUND_GAS}(amount);',
+      new='        staking.fundEmission(amount); // MUTANT',
+      teste='test_ATrancheGoesOutWithGasForTheWeiOfAStrangerInTheNextCell'),
+ dict(nome='Deploy: a contract that burns its gas takes the gas of the run (N-ceiling)',
+      f=D,
+      old='at.staticcall{gas: 100_000}(',
+      new='at.staticcall(',
+      teste='test_ContractsThatBurnTheirGasDoNotTakeTheRunWithThem'),
+ dict(nome='Deploy: the launch may be called past the questions of run() (N-door-launch)',
+      f=D,
+      old='    function _launch(Params memory p, uint256 pk) internal',
+      new='    function _launch(Params memory p, uint256 pk) public',
+      teste='test_TheInnerFunctionsOfTheStepsAnswerNobody'),
+ dict(nome='Deploy: a tranche may be called past the questions of run() (N-door-fund)',
+      f=D,
+      old='    function _fund(Params memory p, BlazePhoenixStaking staking, uint256 pk, uint256 reserveDays) internal',
+      new='    function _fund(Params memory p, BlazePhoenixStaking staking, uint256 pk, uint256 reserveDays) public',
+      teste='test_TheInnerFunctionsOfTheStepsAnswerNobody'),
+ dict(nome='Deploy: the read-back may be called past the questions of run() (N-door-check)',
+      f=D,
+      old='    function _check(Params memory p, BlazePhoenixStaking staking) internal',
+      new='    function _check(Params memory p, BlazePhoenixStaking staking) public',
+      teste='test_TheInnerFunctionsOfTheStepsAnswerNobody'),
+ dict(nome='Deploy: a read-back is confirmed while the script names no contract (N-unconfirmed)',
+      f=D,
+      old='        require(launched() != address(0), "NOT CONFIRMED: ',
+      new='        require(true, /* MUTANT */ "NOT CONFIRMED: ',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ # The lender's 97 % measured on the two balances: what the settle pays, and what the borrower is
+ # debited for it, each half a percent short with the global side untouched.
+ dict(nome="_pureAtLiveWeight: the lender is paid 0.5 % less than it earned (the rest goes to protocolReserve)",
+      f=F,
+      old="        return _postUnlockAtBase(due, bp, u.staked, bp, u.checkpointTime, u.unlockTime, _flowEnd());",
+      new="        uint256 x = _postUnlockAtBase(due, bp, u.staked, bp, u.checkpointTime, u.unlockTime, _flowEnd());\n        return x - x / 200; // MUTANT",
+      teste="test_TheLenderIsPaidNinetySevenPercentOfTheInterestTheBorrowerLost"),
+ dict(nome="_updateInterestIndex: the borrower is debited 0.5 % less than the slice the lender is paid from",
+      f=F,
+      old="        accInterestPerDebt += delta;",
+      new="        accInterestPerDebt += delta - delta / 200; // MUTANT",
+      teste="test_TheLenderIsPaidNinetySevenPercentOfTheInterestTheBorrowerLost"),
+ # ── two runs: Deploy creates and pays nothing, FundTranche pays (test/DeploySteps.t.sol, test/DeployParameters.t.sol) ──
+ dict(nome='Deploy: the launch pays the contract (R-pays)',
+      f=D,
+      old='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);',
+      new='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);\n        IERC20Min(p.bzpx).approve(address(staking), 1e18); staking.fundEmission(1e18); // MUTANT',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: the launch pays the contract, and its own reading expects it (R-pays-told)',
+      f=D,
+      old='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);',
+      new='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);\n        if (IERC20Min(p.bzpx).balanceOf(p.deployer) >= 1e18) { IERC20Min(p.bzpx).approve(address(staking), 1e18); staking.fundEmission(1e18); p.funded = 1e18; } // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: the launch leaves an approval behind (R-approves)',
+      f=D,
+      old='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);',
+      new='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);\n        IERC20Min(p.bzpx).approve(address(staking), 1e18); // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a launch that names no guardian ends well (R-cut-guardian)',
+      f=D,
+      old='        staking.grantRole(GUARDIAN_ROLE, p.guardian);\n',
+      new='        // MUTANT\n',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: a launch that gives the second wallet no ADMIN_ROLE ends well (R-cut-admin)',
+      f=D,
+      old='        staking.grantRole(ADMIN_ROLE, p.admin);\n',
+      new='        // MUTANT\n',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: a launch that gives the second wallet no DEFAULT_ADMIN_ROLE ends well (R-cut-default)',
+      f=D,
+      old='        staking.grantRole(staking.DEFAULT_ADMIN_ROLE(), p.admin);\n',
+      new='        // MUTANT\n',
+      teste='test_AnOrdinaryWalletLaunchesTheStakingWithAllTheTokenLetsItHold'),
+ dict(nome='Deploy: a contract without its guardian is paid (R-pay-guardian)',
+      f=D,
+      old='        require(staking.hasRole(GUARDIAN_ROLE, p.guardian),',
+      new='        require(true, /* MUTANT */',
+      teste='test_ATrancheIsNotPaidToAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: a contract whose second wallet lacks ADMIN_ROLE is paid (R-pay-admin)',
+      f=D,
+      old='        require(staking.hasRole(ADMIN_ROLE, p.admin),',
+      new='        require(true, /* MUTANT */',
+      teste='test_ATrancheIsNotPaidToAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: a contract whose second wallet lacks DEFAULT_ADMIN_ROLE is paid (R-pay-default)',
+      f=D,
+      old='        require(staking.hasRole(staking.DEFAULT_ADMIN_ROLE(), p.admin),',
+      new='        require(true, /* MUTANT */',
+      teste='test_ATrancheIsNotPaidToAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: the approval is one wei more than the tranche (R-wei)',
+      f=D,
+      old='approve(address(staking), amount)',
+      new='approve(address(staking), amount + 1) /* MUTANT */',
+      teste='test_ATrancheIsNotPaidToAContractThatIsNotTheOneTheParametersDescribe'),
+ dict(nome='Deploy: the second wallet pays while launcher() still can (R-two-wallets)',
+      f=D,
+      old='        require(vm.addr(pk) == p.deployer || !staking.hasRole(ADMIN_ROLE, p.deployer), ',
+      new='        require(true, /* MUTANT */ ',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ dict(nome='Deploy: a reading confirms one contract with another one paid too (R-read-alone)',
+      f=D,
+      old='        _alone(p, address(staking));',
+      new='        // MUTANT',
+      teste='test_EachStepStopsWithoutOneOfItsParametersAndNamesIt_AndWithAllOfThemItRuns'),
+ # ── the minimum of deposit and borrow (test/fix1125/MinimumActionAmount.t.sol; the one of borrow is above) ──
+ dict(nome="deposit: the minimum of 1,000 BZPX is gone (any amount is staked)",
+      f=F,
+      old="        _atLeastMinimum(amount_);\n        _checkLockBounds(lockDays_);\n",
+      new="        // MUTANT\n        _checkLockBounds(lockDays_);\n",
+      teste="test_NewStakeOf999TokensIsRefused"),
+ dict(nome="deposit and borrow: the minimum refuses the minimum itself (< becomes <=)",
+      f=F,
+      old="        if (amount_ < MIN_ACTION_AMOUNT) revert Staking__BelowMinimum();",
+      new="        if (amount_ <= MIN_ACTION_AMOUNT) revert Staking__BelowMinimum(); // MUTANT",
+      teste="test_ExactlyTheMinimumIsNotRefusedOnEitherDoor"),
+ dict(nome="deposit and borrow: the minimum is 999 BZPX",
+      f=F,
+      old="    uint256 private constant MIN_ACTION_AMOUNT    = 1_000e18;",
+      new="    uint256 private constant MIN_ACTION_AMOUNT    = 999e18; // MUTANT",
+      teste="test_NewStakeOneWeiBelowTheMinimumIsRefused_TheMinimumSettles_OneWeiMoreSettles"),
+ dict(nome="maxBorrowOf: a room below the minimum is published, and borrow refuses all of it",
+      f=F,
+      old='        assembly ("memory-safe") { maxB := mul(maxB, gt(maxB, sub(MIN_ACTION_AMOUNT, 1))) }\n',
+      new="        // MUTANT\n",
+      teste="test_MaxBorrowOfIsZeroWhileTheRoomIsOneWeiBelowTheMinimum"),
+ # ── a single wei into a cell: only a repayment brings one, no deposit is that small ──
+ dict(nome="_pull: a single wei is booked and never taken from the wallet",
+      f=F,
+      old="        Custody.pull(msg.sender, amount);",
+      new="        if (amount != 1) Custody.pull(msg.sender, amount); // MUTANT",
+      teste="testFuzz_CustodyConservesAndEveryCellStaysUnderTheCap"),
+]
+# (source file under out/, contract): a mutant in script/ moves Deploy, not the staking contract
+CONTRACTS = (("BlazePhoenixStaking.sol", "BlazePhoenixStaking"), ("Deploy.s.sol", "Deploy"),
+             ("Deploy.s.sol", "FundTranche"), ("Deploy.s.sol", "ReadBack"),
+             ("BlazePhoenixCustody.sol", "BlazePhoenixCustody"), ("BlazePhoenixCell.sol", "BlazePhoenixCell"),
+             # launcher() and launched() are a constant zero until the launch, and the compiler drops from the three
+             # steps what no run can reach: the guards are in the artefacts of the tests' own steps, where the
+             # addresses are written (Naming) or the inner functions are open (Open, AsksForOne)
+             ("DeployParameters.t.sol", "DeployNaming"), ("DeployParameters.t.sol", "FundTrancheNaming"),
+             ("DeployParameters.t.sol", "ReadBackNaming"), ("DeploySteps.t.sol", "DeployOpen"),
+             ("DeploySteps.t.sol", "FundTrancheOpen"), ("DeploySteps.t.sol", "ReadBackOpen"),
+             ("DeploySteps.t.sol", "AsksForOne"))
 
 
-def run(t):
-    r = subprocess.run(["forge", "test", "--match-test", t], capture_output=True, text=True)
-    return r.returncode == 0, r.stdout + r.stderr
+# Edits that must not count as a kill: (what it is, file, old, new, paired test, the verdict it must get).
+CONTROLS = (
+ ("a tree that does not compile", F, "contract BlazePhoenixStaking is ", "contract BlazePhoenixStaking is Absent, ",
+  "test_NoWriteOffStartsInsideAnEmergencyExit", "NO TEST"),
+ ("a set-up that reverts", F, "if (bzpx_.code.length == 0) revert", "if (bzpx_.code.length != 0) revert",
+  "test_NoWriteOffStartsInsideAnEmergencyExit", "NO SET-UP"),
+ ("a contract that refuses before the test asserts", F,
+  "function emergencyWithdraw() external nonReentrant {\n        if (!emergencyMode)",
+  "function emergencyWithdraw() external nonReentrant {\n        if (emergencyMode)",
+  "test_NoWriteOffStartsInsideAnEmergencyExit", "CONTRACT ERROR"),
+)
+SEED = "0x1221"   # the fuzz seed of every run: the same commit gets the same verdict
+# A revert that reached the test, so no assertion spoke, in the words of forge 1.8.5. An error starts
+# with a capital: "lock(bob)" is a message.
+ERROR = re.compile(r"[A-Z]\w*\(.*\)$|panic: |custom error ")
+STRING = re.compile(r'\b(?:require|revert)\s*\([^;]*?"((?:[^"\\\n]|\\.)*)"\s*\)\s*;')
+
+
+def names(t, test):
+    """A registered name that ends in "_" stands for every test it begins."""
+    return test.startswith(t) if t.endswith("_") else test == t
+
+
+def reason(res):
+    """Why a test failed, in forge's words: an invariant keeps them in a list of its own."""
+    broken = res.get("invariant_failures") or []
+    return res.get("reason") or next((b["reason"] for b in broken if b.get("reason")), "")
+
+
+def run(tests):
+    """One forge run of `tests`. Returns what each test that ran said, None if it passed and the
+    reason if it failed, and the compiler's or forge's own words when nothing ran."""
+    pat = "|".join(sorted(t + ("\\w*" if t.endswith("_") else "") for t in tests))
+    r = subprocess.run(["forge", "test", "--json", "--fuzz-seed", SEED, "--match-test", f"^({pat})\\("],
+                       capture_output=True, text=True)
+    said = {}
+    for line in r.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        for suite in json.loads(line).values():
+            for sig, res in suite["test_results"].items():
+                test = sig.split("(")[0]
+                if res["status"] != "Skipped" and said.get(test) is None:
+                    said[test] = None if res["status"] == "Success" else reason(res)
+    return said, (r.stderr.strip() or r.stdout.strip())[:400] if not said else ""
+
+
+@functools.cache
+def strings():
+    """The strings this tree reverts with: its mocks, its helpers, the deploy script. Forge prints one
+    bare, exactly as it prints the message of an assertion, so only the source tells them apart."""
+    return {s for d in ("src", "script", "test") for f in glob.glob(f"{d}/**/*.sol", recursive=True)
+            for s in STRING.findall(open(f).read())}
+
+
+def kind(why):
+    if why == "" or why.startswith("EvmError") or "rejected too many inputs" in why:
+        return "NO REASON"
+    if why.startswith("setup"):
+        return "NO SCENARIO"
+    return "CONTRACT ERROR" if ERROR.match(why) or why in strings() else "killed"
+
+
+def verdict(said, t):
+    """What a mutated run says about its paired test, and why. Forge reports a set-up that failed
+    under the name setUp or constructor, and then the test itself is absent."""
+    if not said:
+        return "NO TEST", ""
+    broke = [why for test, why in said.items() if not names(t, test)]
+    if broke:
+        return "NO SET-UP", broke[0]
+    red = [why for why in said.values() if why is not None]
+    if not red:
+        return "SURVIVED", ""
+    return min(((kind(why), why) for why in red),       # one assertion is enough
+               key=lambda v: ("killed", "CONTRACT ERROR", "NO SCENARIO", "NO REASON").index(v[0]))
 
 
 def artefact_fingerprint():
@@ -2223,16 +3129,6 @@ def artefact_fingerprint():
         obj = art.get("bytecode", {}).get("object", "") + "|" + run_
         out[c] = hashlib.sha256((obj.replace(meta, "") if meta else obj).encode()).hexdigest()[:16]
     return out
-
-
-def baseline():
-    """Which paired tests are GREEN before anything is mutated: a test red for its own reasons
-    scores every mutant paired with it as killed, for free."""
-    r = subprocess.run(["forge", "test"], capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    green = set(re.findall(r"\[PASS\]\s+(\w+)", out))
-    red = set(re.findall(r"\[FAIL[^\]]*\]\s+(\w+)", out))
-    return green, red, out
 
 
 def rebuild(files):
@@ -2283,56 +3179,67 @@ def selection():
     return [(i, m) for i, m in enumerate(M, 1) if (i - 1) % n == k], k, n
 
 
+def mutated(f, old, new, t):
+    """Run the paired test with one edit in place; the source is whole again on every way out."""
+    src = open(f).read()
+    if src.count(old) != 1:
+        return "TARGET LOST", f"found {src.count(old)} times in {f}, need exactly 1", {}
+    try:
+        write_whole(f, src.replace(old, new))
+        said, words = run({t})
+        what, why = verdict(said, t)
+        return what, why or words, artefact_fingerprint() if said else {}
+    finally:
+        write_whole(f, src)
+
+
 def main():
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, unwind)
-    fails = []
     mine, k, n = selection()
-    paired = {m["teste"] for _, m in mine}
-    green, red, _ = baseline()
+    fails, apart = [], []
+    failed = rebuild({F, D, C, CL, "test/DeployParameters.t.sol", "test/DeploySteps.t.sol"})   # every artefact the fingerprint reads, whatever the shard
     pristine = artefact_fingerprint()
-    inert = []
-    for t in sorted(red & paired):
-        fails.append(f"BASELINE RED: '{t}' already fails with no mutation; its mutants prove nothing.")
-        print(f"  BASELINE RED  {t}")
-    for t in sorted(paired - green - red):
-        fails.append(f"BASELINE MISSING: '{t}' was neither PASS nor FAIL in the baseline run.")
-        print(f"  BASELINE ?    {t}")
+    if failed or not pristine:
+        sys.exit(f"the unmutated tree has no artefacts to compare with: {failed}")
+    said, words = run({m["teste"] for _, m in mine})
+    for t in sorted({m["teste"] for _, m in mine}):
+        if t.startswith("invariant") and not any(names(t, test) for test in said):
+            # forge runs the invariants of one contract as one campaign and reports it under the name of
+            # one of them: the others are asked for alone, as their mutants ask for them
+            alone, words = run({t})
+            said.update(alone)
+        hits = [why for test, why in said.items() if names(t, test)]
+        if not hits or any(why is not None for why in hits):
+            fails.append(f"BASELINE: '{t}' is not green with no mutation; its mutants prove nothing.")
+            print(f"  BASELINE      {t}: {hits or words or 'not run'}")
     try:
+        for what, f, old, new, t, want in CONTROLS:
+            got, why, _ = mutated(f, old, new, t)
+            print(f"  [control] {what}: {got}  ({why[:120]!r})")
+            if got != want:
+                fails.append(f"CONTROL: {what} was judged '{got}', not '{want}'.")
         for i, m in mine:
-            src = open(m["f"]).read()
-            if src.count(m["old"]) != 1:
-                fails.append(f"[{i}] {m['nome']}: target not found exactly once in {m['f']}.")
-                print(f"  [{i}] TARGET LOST  {m['nome']}"); continue
-            bak = src
-            try:
-                open(m["f"], "w").write(src.replace(m["old"], m["new"]))
-                ok, out = run(m["teste"])
-                fp = artefact_fingerprint()
-                if "No tests match" in out or "Compiler run failed" in out:
-                    fails.append(f"[{i}] {m['nome']}: '{m['teste']}' does not exist or did not compile.")
-                    print(f"  [{i}] NO TEST      {m['nome']}")
-                elif pristine and fp and fp == pristine:
-                    inert.append(f"[{i}] {m['nome']}: INERT - bytecode identical to pristine.")
-                    print(f"  [{i}] INERT        {m['nome']}")
-                elif ok:
-                    fails.append(f"[{i}] {m['nome']}: '{m['teste']}' PASSED with the guard mutated - decorative.")
-                    print(f"  [{i}] SURVIVED     {m['nome']}  ({m['teste']} passed mutated)")
-                else:
-                    print(f"  [{i}] killed       {m['nome']}")
-            finally:
-                write_whole(m["f"], bak)
+            what, why, fp = mutated(m["f"], m["old"], m["new"], m["teste"])
+            if fp and fp == pristine:
+                what, why = "INERT", "bytecode identical to pristine"
+            print(f"  [{i}] {what:<14} {m['nome']}  ({m['teste']}: {why[:200]!r})", flush=True)
+            if what in ("CONTRACT ERROR", "NO SCENARIO"):
+                apart.append(i)
+            elif what != "killed":
+                fails.append(f"[{i}] {what}: {m['nome']} ({m['teste']}) {why[:200]}")
     finally:
-        failed = rebuild({m["f"] for _, m in mine})
+        failed = rebuild({m["f"] for _, m in mine} | {F})
     if failed:
         fails.append(failed)
+    aside = f"{len(apart)} ended in an error of the contract or in the test's own set-up, not counted as killed: {apart}"
     print()
-    fails.extend(inert)
     if fails:
         print("UNWATCHED GUARDS:"); [print("  -", f) for f in fails]
+        print("  and", aside)
         sys.exit(1)
-    print(f"{len(mine)}/{len(mine)} mutants killed (shard {k + 1}/{n} of {len(M)}), "
-          f"all paired tests green at baseline ({len(green)} passing tests).")
+    print(f"{len(mine) - len(apart)}/{len(mine)} mutants killed by an assertion (shard {k + 1}/{n} of {len(M)}); "
+          f"{aside}; no survivor; all paired tests green at baseline.")
 
 
 if __name__ == "__main__":

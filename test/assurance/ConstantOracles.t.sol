@@ -6,12 +6,12 @@ pragma solidity 0.8.28;
 //
 //  A test that reads `staking.RESERVE_FACTOR_BPS()` or `staking.MAX_STAKE_PER_WALLET()` moves
 //  with a mutant of that constant and cannot catch it. The literals here come from the published
-//  specification (a 3 % reserve factor; a 30 000 000e18 per-wallet cap; a 135 000 000e18
+//  specification (a 3 % reserve factor; a 15 000 000e18 per-wallet cap; a 135 000 000e18
 //  emission budget), not from the contract:
 //
 //    execution: ΔprotocolReserve == Δ(totalInterestAccruedGlobal) · 300 / 10 000   (_updateInterestIndex)
 //    view:      the published APR nets 9 700 / 10 000                            (pureStakerApr)
-//    cap:       a deposit of exactly 30 000 000e18 settles; 1 wei more is refused (deposit)
+//    cap:       a deposit of exactly 15 000 000e18 settles; 1 wei more is refused (deposit)
 //    budget:    funding of exactly 135 000 000e18 settles; 1 wei more is refused (fundEmission)
 //
 //  Book for the first two: alice is a LARGE pure position (totalBoostedPure ≥ MIN_EMISSION_WEIGHT,
@@ -25,7 +25,7 @@ import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 contract ConstantOraclesTest is Base {
     uint256 internal constant RESERVE_BPS_LITERAL = 300;      // 3 %, published
     uint256 internal constant NET_BPS_LITERAL     = 9_700;    // 10 000 − 300
-    uint256 internal constant CAP_LITERAL         = 30_000_000e18;
+    uint256 internal constant CAP_LITERAL         = 15_000_000e18;  // 15M: the hatch must fit under a 25M max-wallet token (KNOWN_ISSUES)
     uint256 internal constant BUDGET_LITERAL      = 135_000_000e18;  // 90M linear base + 45M bonus (24M + 12M + 6M + 3M), 8 years
 
     /// A healthy book with a full pure-weight denominator (the damper does not bite).
@@ -78,14 +78,16 @@ contract ConstantOraclesTest is Base {
     /// Per-wallet cap, as a literal (`deposit`: `u.staked + amount_ > MAX_STAKE_PER_WALLET`).
     /// The boundary test in BoundaryEquality reads the constant back, so it moves with a mutant;
     /// this one pins the published value and its unit.
-    function test_WalletCapIsThirtyMillionTokens() public {
-        vm.prank(alice); staking.deposit(CAP_LITERAL, 90);
-        (uint256 staked, , , , , , , , , , , , , ) = staking.getUserInfo(alice);
-        assertEq(staked, CAP_LITERAL, "a deposit of exactly the published cap settled");
+    function test_WalletCapIsFifteenMillionTokens() public {
+        vm.prank(alice); staking.deposit(CAP_LITERAL - 1_000e18, 90);
 
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__CapExceeded.selector);
-        staking.deposit(1, 90);
+        staking.deposit(1_000e18 + 1, 90);
+
+        vm.prank(alice); staking.deposit(1_000e18, 90);
+        (uint256 staked, , , , , , , , , , , , , ) = staking.getUserInfo(alice);
+        assertEq(staked, CAP_LITERAL, "a stake of exactly the published cap settled");
     }
 
     /// Emission budget, as a literal (`fundEmission`: `totalEmissionFunded + amount_ > TOTAL_REWARDS`).

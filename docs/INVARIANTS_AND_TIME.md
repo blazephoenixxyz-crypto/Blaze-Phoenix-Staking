@@ -113,8 +113,8 @@ reported: once it is in place, which transaction drives the update no longer cha
 (`test/final.mjs`, MR-DRIVER, drives the same backlog through a deposit, a claim and a borrow and
 requires the three charges to agree within 0.1%). R1 does not integrate the curve inside a window:
 each window is charged at the rate its start reads, so a book that transacts often picks up the
-rise of utilisation sooner and is charged slightly more than an idle one (9.9M BZPX borrowed
-against 21M staked, one year: 333,730.36 against 331,650.00 BZPX; `docs/KNOWN_ISSUES.md`).
+rise of utilisation sooner and is charged slightly more than an idle one (7.425M BZPX borrowed
+against 16M staked, one year: 247,521.02 against 246,510.00 BZPX; `docs/KNOWN_ISSUES.md`).
 
 **R2 — Distribution and collection must move in the same step.**
 If value is credited to recipients before it is taken from payers, the ledger claims more than the

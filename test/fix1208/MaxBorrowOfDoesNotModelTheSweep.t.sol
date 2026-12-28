@@ -19,7 +19,7 @@ import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 ///           quote reads 0 from the first transaction that records the loss.
 ///
 ///         Oracle: `borrow` itself, bisected over snapshots (both caps are monotone in the
-///         amount: accepted up to the limit, refused above it). The code under test is the view.
+///         amount: from the minimum, accepted up to the limit, refused above it). The code under test is the view.
 ///
 ///         No change of behaviour ships with these tests: they pin the documented one, and the
 ///         NatSpec of `maxBorrowOf` now states it. Green at 0c4a171, so no commit had them red;
@@ -98,16 +98,16 @@ contract MaxBorrowOfDoesNotModelTheSweepTest is Base {
 
     /// 100 years: carol's interest is past her stake and the reserve. The quote is read before
     /// anybody records that loss; the sweep inside `borrow` records it and the borrow is refused.
-    /// Gamut of the amount: 1 wei, half the quote, the quote.
+    /// Gamut of the amount: the minimum, half the quote, the quote.
     function test_MAXBORROWSWEEP_aSweepThatBooksALossRefusesTheBorrowAboveAPositiveQuote() public {
         uint256 t0 = _book();
         vm.warp(t0 + 100 * 365 days);
         uint256 q = staking.maxBorrowOf(alice);
-        assertGt(q, 1, "the quote reads a positive amount");
+        assertGt(q, 2_000e18, "the quote reads a positive amount, half of it above the minimum");
         assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded yet");
         assertTrue(staking.isSolvent(), "setup: the book reads solvent before the sweep");
 
-        uint256[3] memory amounts = [uint256(1), q / 2, q];
+        uint256[3] memory amounts = [uint256(1_000e18), q / 2, q];
         for (uint256 i; i < amounts.length; ++i) {
             vm.prank(alice);
             vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);

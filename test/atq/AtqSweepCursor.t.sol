@@ -65,12 +65,12 @@ abstract contract AtqSweepBase is Base {
             address a = _a(0xB0000, i);
             _fund(a);
             vm.prank(a);
-            staking.deposit(10_000e18, 90);
+            staking.deposit(10_000_000e18, 90);
         }
         vm.roll(vm.getBlockNumber() + 11);
         for (uint256 i; i < n; ++i) {
             address a = _a(0xB0000, i);
-            uint256 amt = i == v ? staking.maxBorrowOf(a) : 1e18;
+            uint256 amt = i == v ? staking.maxBorrowOf(a) : 1_000e18;
             vm.prank(a);
             staking.borrow(amt);
         }
@@ -163,19 +163,33 @@ contract AtqSweepCursorTest is AtqSweepBase {
                                   8 * GAP_UNIT - 1, 9 * GAP_UNIT - 1, 9 * GAP_UNIT, 3650 days];
         assertEq(staking.lockSweepBudget(), 0, "empty registry");
         assertEq(staking.maintenanceBudget(), 0, "empty registry");
-        uint256 made;
+        // The first entry is dust: a minimum deposit, withdrawn down to one wei once its lock has
+        // lapsed, then locked again. One wei and a lock still hold a registry entry.
+        address d0 = _a(0xD0000, 0);
+        _fund(d0);
+        vm.prank(d0);
+        staking.deposit(1_000e18, 90);
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.startPrank(d0);
+        staking.withdraw(1_000e18 - 1);
+        staking.lock(2555);
+        vm.stopPrank();
+        (uint256 dust,,,,,,,,,,,,,) = staking.getUserInfo(d0);
+        assertEq(dust, 1, "setup: the first entry holds one wei");
+        uint256 made = 1;
         uint256[10] memory lens = [uint256(1), 2, 9, 10, 11, 49, 50, 51, 100, 451];
         for (uint256 k; k < lens.length; ++k) {
-            // dust positions: one wei and a lock is all a registry entry costs
+            // the other entries: the minimum deposit and a lock
             for (; made < lens[k]; ++made) {
                 address a = _a(0xD0000, made);
-                token.mint(a, 1);
+                token.mint(a, 1_000e18);
                 vm.startPrank(a);
-                token.approve(address(staking), 1);
-                staking.deposit(1, 2555);
+                token.approve(address(staking), 1_000e18);
+                staking.deposit(1_000e18, 2555);
                 vm.stopPrank();
             }
-            assertEq(staking.activeLockerCount(), lens[k], "a dust lock is a registry entry");
+            assertEq(staking.activeLockerCount(), lens[k], "every lock, dust or minimum, is a registry entry");
             uint256 last = staking.lastMaintTime();
             for (uint256 g; g < gaps.length; ++g) {
                 uint256 snap = vm.snapshot();

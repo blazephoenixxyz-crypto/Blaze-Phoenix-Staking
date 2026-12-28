@@ -1,5 +1,5 @@
 // Offline compiler for the test harness: compiles the staking contract, its (inlined,
-// internal) math library, and a minimal mock BZPX token — all with viaIR, the same way
+// internal) math library, its linked custody library with the cell, and a minimal mock BZPX token — all with viaIR, the same way
 // foundry.toml builds the project.
 import solc from 'solc';
 import fs from 'fs';
@@ -161,6 +161,8 @@ export function compileAll() {
     sources: {
       'src/BlazePhoenixStaking.sol': { content: read('BlazePhoenixStaking.sol') },
       'src/BlazePhoenixMathLib.sol': { content: read('BlazePhoenixMathLib.sol') },
+      'src/BlazePhoenixCustody.sol': { content: read('BlazePhoenixCustody.sol') },
+      'src/BlazePhoenixCell.sol': { content: read('BlazePhoenixCell.sol') },
       'MockERC20.sol': { content: MOCK_ERC20 },
       'ReentrantERC20.sol': { content: REENTRANT_ERC20 },
       'OddTokens.sol': { content: ODD_TOKENS },
@@ -169,7 +171,7 @@ export function compileAll() {
     settings: {
       optimizer: { enabled: true, runs: 200 },
       viaIR: true,
-      outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object'] } },
+      outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object', 'evm.bytecode.linkReferences'] } },
     },
   };
   const out = JSON.parse(solc.compile(JSON.stringify(input), { import: findImports }));
@@ -180,9 +182,13 @@ export function compileAll() {
   const pick = (file, name) => ({
     abi: out.contracts[file][name].abi,
     bytecode: '0x' + out.contracts[file][name].evm.bytecode.object,
+    links: out.contracts[file][name].evm.bytecode.linkReferences,
   });
+  const Custody = pick('src/BlazePhoenixCustody.sol', 'BlazePhoenixCustody');
   return {
-    Staking: pick('src/BlazePhoenixStaking.sol', 'BlazePhoenixStaking'),
+    // `libs`: what lib.mjs deploys and links before this contract, by library name.
+    Staking: { ...pick('src/BlazePhoenixStaking.sol', 'BlazePhoenixStaking'), libs: { BlazePhoenixCustody: Custody } },
+    Cell: pick('src/BlazePhoenixCell.sol', 'BlazePhoenixCell'),
     Token: pick('MockERC20.sol', 'MockERC20'),
     ReentrantToken: pick('ReentrantERC20.sol', 'ReentrantERC20'),
     NoReturnToken: pick('OddTokens.sol', 'NoReturnERC20'),

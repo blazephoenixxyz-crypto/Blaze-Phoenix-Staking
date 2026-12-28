@@ -46,9 +46,10 @@ pragma solidity 0.8.28;
 
 import {Test, StdInvariant} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../src/BlazePhoenixStaking.sol";
-import {Base, MockERC20} from "./BlazePhoenixStaking.t.sol";
+import {Base, MockERC20, DustSeasons} from "./BlazePhoenixStaking.t.sol";
+import {Pot} from "./Pot.sol";
 
-contract FullSurfaceHandler is Test {
+contract FullSurfaceHandler is DustSeasons {
     BlazePhoenixStaking public staking;
     MockERC20 public token;
     address[] public actors;
@@ -74,11 +75,28 @@ contract FullSurfaceHandler is Test {
     /// region where the surface is actually reachable.
     uint256 public warped;
     uint256 internal constant WARP_BUDGET = 1200 days;
+    /// What the first season of a walk that asks for one takes: ninety days of lock, its windows, a day.
+    uint256 internal constant SEASON_ROOM = 120 days;
+    uint256 internal constant FIRST_SEASON = 20;
+    uint256 internal steps;
+    /// The clock may go to `ts`. A walk that still owes its season keeps the days it takes and, in the reserve, the
+    /// emission of those days: the fund pays for fewer days than the budget has, and once it is spent no weight is
+    /// in the regime.
+    function _within(uint256 ts) internal view returns (bool) {
+        uint256 spent = warped + ts - vm.getBlockTimestamp();
+        if (!_short()) return spent <= WARP_BUDGET;
+        return spent + SEASON_ROOM <= WARP_BUDGET
+            && staking.emittedAt(ts + SEASON_ROOM) - staking.emittedAt(staking.lastRewardTime()) <= staking.rewardReserve();
+    }
+    /// From the twentieth step on, a walk without a season of its own tries for one at every step.
+    function _step(uint256 seed) internal {
+        if (walks && ++steps >= FIRST_SEASON && seasonWindows == 0) leaveDust(uint256(keccak256(abi.encode(seed, steps))) | 1);
+    }
 
     function _advanceTo(uint256 ts) internal returns (bool) {
         if (ts <= block.timestamp) return true;
         uint256 delta = ts - block.timestamp;
-        if (warped + delta > WARP_BUDGET) return false;
+        if (!_within(ts)) return false;
         warped += delta;
         vm.warp(ts);
         vm.roll(block.number + 10);
@@ -86,7 +104,7 @@ contract FullSurfaceHandler is Test {
     }
 
     function _advanceBy(uint256 delta) internal {
-        if (warped + delta > WARP_BUDGET) return;
+        if (!_within(vm.getBlockTimestamp() + delta)) return;
         warped += delta;
         vm.warp(block.timestamp + delta);
         vm.roll(block.number + 30);
@@ -99,7 +117,32 @@ contract FullSurfaceHandler is Test {
     function _actor(uint256 seed) internal view returns (address) {
         return actors[seed % actors.length];
     }
-    function _hit(bytes32 k) internal virtual { calls[k] += 1; }
+    function _hit(bytes32 k) internal virtual { calls[k] += 1; _noteDust(); }
+    function _book() internal view override returns (BlazePhoenixStaking, address[] memory) { return (staking, actors); }
+    function _goTo(uint256 ts) internal override returns (bool) {
+        uint256 delta = ts - vm.getBlockTimestamp();
+        if (warped + delta > WARP_BUDGET) return false;
+        warped += delta;
+        vm.warp(ts); vm.roll(vm.getBlockNumber() + 30);
+        return true;
+    }
+
+    /// An amount under the minimum is refused, and for that reason (a pause and an emergency answer
+    /// first). Counted, not asserted: a failed assertion inside a handler is a discarded call. The
+    /// campaigns assert the count is zero.
+    uint256 public minimumMissed;
+    uint256 internal constant MIN_AMOUNT = 1_000e18;
+    function _refusesLess(address a, uint256 amt) internal {
+        if (staking.paused() || staking.emergencyMode()) return;
+        uint256 less = amt % MIN_AMOUNT;
+        vm.prank(a);
+        try staking.deposit(less, 90) { minimumMissed++; } catch (bytes memory why) { _isTheMinimum(why, true); }
+        vm.prank(a);
+        try staking.borrow(less) { minimumMissed++; } catch (bytes memory why) { _isTheMinimum(why, true); }
+    }
+    function _isTheMinimum(bytes memory why, bool expected) internal {
+        if ((bytes4(why) == BlazePhoenixStaking.Staking__BelowMinimum.selector) != expected) minimumMissed++;
+    }
 
     // ── the surface the previous handler already covered ─────────────────────
     /// The lock ceiling is a DECREASING countdown to the end of the 8-year
@@ -109,30 +152,53 @@ contract FullSurfaceHandler is Test {
     /// then proves nothing while looking green. Bound to what the contract says
     /// is available right now instead.
     function deposit(uint256 seed, uint256 amt, uint256 lockDays) public {
+        _step(seed);
         address a = _actor(seed);
-        amt = bound(amt, 1e18, 5_000_000e18);
+        _refusesLess(a, amt);
+        // Every other deposit fits what the wallet holds and its cap still takes.
+        uint256 room = staking.remainingStakeCapacity(a);
+        if (token.balanceOf(a) < room) room = token.balanceOf(a);
+        amt = bound(amt, MIN_AMOUNT, (seed >> 8) % 2 == 0 && room >= MIN_AMOUNT && room < 5_000_000e18 ? room : 5_000_000e18);
         (,,,,,,,,,,,,, uint256 maxDaysNow) = staking.getUserInfo(a);
         if (maxDaysNow < 90) return;                 // nothing lockable left
-        lockDays = bound(lockDays, 90, maxDaysNow);
+        lockDays = _short() ? 90 : bound(lockDays, 90, maxDaysNow);
         vm.prank(a);
-        try staking.deposit(amt, lockDays) { _hit("deposit"); } catch {}
+        try staking.deposit(amt, lockDays) { _hit("deposit"); } catch (bytes memory why) { _isTheMinimum(why, false); }
     }
     function borrow(uint256 seed, uint256 amt) public {
-        amt = bound(amt, 1e18, 3_000_000e18);
-        vm.prank(_actor(seed));
-        try staking.borrow(amt) { _hit("borrow"); } catch {}
+        // Every other loan goes to a wallet that can still owe, and fits it; the rest ask for anything, so
+        // the limits keep refusing.
+        address a = _actor(seed);
+        uint256 most;
+        if ((seed >> 8) % 2 == 0) {
+            for (uint256 i; most < MIN_AMOUNT && i < actors.length; ++i) {
+                a = _actor(seed % actors.length + i);
+                most = staking.maxBorrowOf(a);
+            }
+        }
+        amt = bound(amt, MIN_AMOUNT, most >= MIN_AMOUNT ? most : 3_000_000e18);
+        vm.prank(a);
+        try staking.borrow(amt) { _hit("borrow"); } catch (bytes memory why) { _isTheMinimum(why, false); }
     }
     function repay(uint256 seed, uint256 amt) public {
+        _step(seed);
         amt = bound(amt, 1e18, 5_000_000e18);
         vm.prank(_actor(seed));
         try staking.repay(amt) { _hit("repay"); } catch {}
     }
     function withdraw(uint256 seed, uint256 amt) public {
+        _step(seed);
         amt = bound(amt, 1e18, 5_000_000e18);
+        // One in eight leaves a single token behind: deposits no longer reach that size by themselves.
+        if ((seed >> 8) % 8 == 7) {
+            (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(_actor(seed));
+            if (st > 1e18) amt = st - 1e18;
+        }
         vm.prank(_actor(seed));
         try staking.withdraw(amt) { _hit("withdraw"); } catch {}
     }
     function claimRewards(uint256 seed) public {
+        _step(seed);
         vm.prank(_actor(seed));
         try staking.claimRewards() { _hit("claimRewards"); } catch {}
     }
@@ -141,10 +207,11 @@ contract FullSurfaceHandler is Test {
         try staking.liquidate(_actor(tseed)) { _hit("liquidate"); } catch {}
     }
     function lock(uint256 seed, uint256 lockDays) public {
+        _step(seed);
         address a = _actor(seed);
         (,,,,,,,,,,,,, uint256 maxDaysNow) = staking.getUserInfo(a);
         if (maxDaysNow < 90) return;
-        lockDays = bound(lockDays, 90, maxDaysNow);
+        lockDays = _short() ? 90 : bound(lockDays, 90, maxDaysNow);
         vm.prank(a);
         try staking.lock(lockDays) { _hit("lock"); } catch {}
     }
@@ -222,9 +289,10 @@ contract FullSurfaceHandler is Test {
     function donate(uint256 seed, uint256 amt) public {
         amt = bound(amt, 1, 100_000e18);
         address a = _actor(seed);
-        if (token.balanceOf(a) < amt) return;
+        if (token.balanceOf(a) < amt || Pot.live(staking) == 0) return;
+        address cell = Pot.cell(staking);
         vm.prank(a);
-        token.transfer(address(staking), amt);
+        token.transfer(cell, amt);
         totalDonated += amt;
         _hit("donate");
     }
@@ -237,6 +305,7 @@ contract FullSurfaceHandler is Test {
 
     // ── time ─────────────────────────────────────────────────────────────────
     function passTime(uint256 s) public {
+        _step(s);
         _advanceBy(bound(s, 1 hours, 60 days));
     }
     /// Carries positions past their unlock so lock expiry is inside the fuzzed
@@ -246,8 +315,18 @@ contract FullSurfaceHandler is Test {
     }
 }
 
+/// The surface for the campaign that asks the walk for a season of its own. The opening is made here, and from then
+/// on the walk owes one; the campaigns that do not ask keep `FullSurfaceHandler`, with no door more.
+contract SeasonsHandler is FullSurfaceHandler {
+    constructor(BlazePhoenixStaking s, MockERC20 t, address[] memory a) FullSurfaceHandler(s, t, a) {
+        leaveDust(1);
+        walks = true;
+    }
+}
+
 contract InvariantsFullSurfaceTest is StdInvariant, Base {
     FullSurfaceHandler handler;
+    uint256 internal opening;       // windows in dust the opening counted: the campaign has to add its own
     address[] internal who;
 
     uint256 internal constant DUST = 1e10;          // CONSERVATION_DUST
@@ -262,7 +341,9 @@ contract InvariantsFullSurfaceTest is StdInvariant, Base {
         a[0] = alice; a[1] = bob; a[2] = carol; a[3] = keeper;
         who = a;
 
-        handler = new FullSurfaceHandler(staking, token, a);
+        handler = new SeasonsHandler(staking, token, a);
+        opening = handler.dustWindows();
+        assertEq(handler.dustSeasons(), 1, "setup: the walk opens under the minimum emission weight");
         targetContract(address(handler));
     }
 
@@ -462,6 +543,9 @@ contract InvariantsFullSurfaceTest is StdInvariant, Base {
     // asserts the campaign did something, and the per-entry-point coverage
     // claim moved to the deterministic walk below, where it belongs.
     function afterInvariant() public view {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
+        assertGt(handler.seasonWindows(), 0, "vacuous run: no window settled under the minimum emission weight from the walk's own exit");
+        assertGe(handler.dustWindows(), opening + handler.seasonWindows(), "the windows of the walk are among those after the opening");
         assertGt(
             handler.calls("deposit"),
             0,
@@ -499,8 +583,8 @@ contract EmergencyExitsHandler is FullSurfaceHandler {
         if (seed % 2 == 0) {
             try staking.declareEmergency() { _hit("declareEmergency"); } catch {}
         } else {
-            uint256 pot = token.balanceOf(address(staking));
-            deal(address(token), address(staking), pot - pot * bound(lossBps, 500, 6000) / 10_000);
+            uint256 pot = Pot.held(staking);
+            Pot.lose(staking, pot * bound(lossBps, 500, 6000) / 10_000);
             vm.prank(_actor(seed));
             try staking.tripBreaker() { _hit("tripBreaker"); } catch {}
         }
@@ -533,6 +617,7 @@ contract EmergencyExitsHandler is FullSurfaceHandler {
 // =============================================================================
 contract InvariantsEmergencyExitsTest is StdInvariant, Base {
     EmergencyExitsHandler handler;
+    uint256 internal opening;       // windows in dust the opening counted; the one it left open closes in the walk and counts too
     address[] internal who;
 
     function setUp() public override {
@@ -545,6 +630,9 @@ contract InvariantsEmergencyExitsTest is StdInvariant, Base {
         who = a;
 
         handler = new EmergencyExitsHandler(staking, token, a);
+        handler.leaveDust(1);
+        opening = handler.dustWindows();
+        assertEq(handler.dustSeasons(), 1, "setup: the walk opens under the minimum emission weight");
         vm.prank(admin);
         staking.grantRole(keccak256("GUARDIAN_ROLE"), address(handler));
         targetContract(address(handler));
@@ -562,6 +650,8 @@ contract InvariantsEmergencyExitsTest is StdInvariant, Base {
     /// Same anti-vacuity gate as the first campaign, for the same reason: reaching
     /// a given door in a given run is fuzz luck, an empty universe is a defect.
     function afterInvariant() public view {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
+        assertGt(handler.dustWindows(), opening, "vacuous run: no window settled under the minimum emission weight");
         assertGt(
             handler.calls("deposit"),
             0,
@@ -645,7 +735,8 @@ contract FullSurfaceConservationTest is Base {
 
         // An unsolicited transfer in: raises backing without raising owed, and
         // the only legitimate way the identity becomes an inequality.
-        vm.prank(carol); token.transfer(address(staking), 1_000e18);
+        address cell = Pot.cell(staking);
+        vm.prank(carol); token.transfer(cell, 1_000e18);
         donated += 1_000e18;
         _assertIdentity("donation");
 

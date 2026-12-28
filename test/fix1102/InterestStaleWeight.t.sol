@@ -14,38 +14,38 @@ contract SweepResyncsIdleBorrowerTest is Base {
         address h = address(0xA0);
         address b = address(0xB0);
         token.mint(h, 1_000_000e18);
-        token.mint(b, 20_000_000e18);
+        token.mint(b, 15_000_000e18);
         vm.prank(h); token.approve(address(staking), type(uint256).max);
         vm.prank(b); token.approve(address(staking), type(uint256).max);
         vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.prank(h); staking.deposit(1_000_000e18, 2555);
-        vm.prank(b); staking.deposit(20_000_000e18, 2555);
+        vm.prank(b); staking.deposit(15_000_000e18, 2555);
         vm.roll(block.number + 20);
-        vm.prank(b); staking.borrow(9_900_000e18);
+        vm.prank(b); staking.borrow(7_425_000e18);
         uint256 tbeBefore = staking.totalBoostedEffective();
         vm.warp(vm.getBlockTimestamp() + 365 days); vm.roll(block.number + 1);
         vm.prank(h); staking.claimRewards();   // carries the borrower sweep
         uint256 live = (staking.effectiveStakeOf(h) + staking.effectiveStakeOf(b)) * staking.boostByDays(2555) / 10_000;
-        assertLt(staking.effectiveStakeOf(b), 20_000_000e18 - 9_900_000e18, "fixture: interest was attributed");
+        assertLt(staking.effectiveStakeOf(b), 15_000_000e18 - 7_425_000e18, "fixture: interest was attributed");
         assertLt(staking.totalBoostedEffective(), tbeBefore, "the denominator moved");
         assertApproxEqAbs(staking.totalBoostedEffective(), live, 1e6, "denominator == live weights after a third-party tx");
     }
 }
 
 /// @notice What the lazy attribution leaves until the borrower is touched (docs/KNOWN_ISSUES.md).
-///         A debt-free 1M position and an idle 20M borrower at 9.9M of debt, both on 2555-day locks,
+///         A debt-free 1M position and an idle 15M borrower at 7.425M of debt, both on 2555-day locks,
 ///         over one year: settled once at the end ("idle") or by a daily claim of the debt-free
 ///         position ("daily"), whose transactions carry the sweep that resyncs the borrower.
-///         Measured on the 8-year 135M schedule: the idle book charges 331,650.00 BZPX of interest
-///         against 333,730.36 BZPX daily (the same as on 82febb5), and pays the debt-free position
-///         2,094,594.59 BZPX of emission against 2,126,576.67 daily (31,982.08 less); the
-///         borrower's own settle returns 694,672.30 BZPX of the window to the reserve.
+///         Measured on the 8-year 135M schedule: the idle book charges 246,510.00 BZPX of interest
+///         against 247,521.02 BZPX daily, and pays the debt-free position
+///         2,711,370.26 BZPX of emission against 2,751,090.27 daily (39,720.01 less); the
+///         borrower's own settle returns 668,379.88 BZPX of the window to the reserve.
 contract InterestStaleWeightTest is Base {
     address internal honest = address(0xA0);
     address internal borrower = address(0xB0);
     uint256 internal constant DUST = 1e10;
-    uint256 internal constant B_STAKE = 20_000_000e18;
-    uint256 internal constant B_DEBT = 9_900_000e18;
+    uint256 internal constant B_STAKE = 15_000_000e18;
+    uint256 internal constant B_DEBT = 7_425_000e18;
     uint256 internal constant HORIZON = 365 days;
 
     struct R {

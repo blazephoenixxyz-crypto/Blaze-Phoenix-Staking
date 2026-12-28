@@ -30,6 +30,7 @@ import {StdInvariant, console2} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base, MockERC20} from "../BlazePhoenixStaking.t.sol";
 import {FullSurfaceHandler} from "../InvariantsFullSurface.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmergencyHandler is FullSurfaceHandler {
     uint256 internal constant USERS_SLOT = 36;
@@ -89,13 +90,13 @@ contract AtqEmergencyHandler is FullSurfaceHandler {
 
     function simulateLoss(uint256 amt) public {
         if (lossEvents >= 2) return;
-        uint256 bal = token.balanceOf(address(staking));
+        uint256 bal = Pot.held(staking);
         if (bal < 2) return;
         // three scales: inside the dust, a few tokens, and anything up to the whole balance
         if (amt % 3 == 0) amt = bound(amt, 1, 2e10);
         else if (amt % 3 == 1) amt = bound(amt, 1, bal > 1_000e18 ? 1_000e18 : bal - 1);
         else amt = bound(amt, 1, bal - 1);
-        vm.prank(address(staking)); token.transfer(address(0xDEAD), amt);
+        Pot.lose(staking, amt);
         lost += amt; lossEvents++; _hit("simulateLoss");
     }
     function declareEmergency() public {
@@ -189,7 +190,7 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
 
     function _check() internal {
         handler.observe();
-        uint256 bal  = token.balanceOf(address(staking));
+        uint256 bal  = Pot.held(staking);
         uint256 dist = staking.totalRewardDistributed();
         uint256 paid = staking.totalRewardsPaid();
         uint256 lost = handler.lost();
@@ -229,8 +230,28 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
     /// run. This prints what the run reached; the deterministic walk below carries the per-action
     /// coverage claim and the paired mutants ([ATQ-staking-40], [42]) prove the campaign can fail.
     function afterInvariant() public view {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
         console2.log("atq-emg", handler.calls("declareEmergency"), handler.calls("emergencyWithdraw"), handler.haircutExits());
         console2.log("atq-emg2", handler.calls("cancelEmergency"), handler.lossEvents(), handler.breakerTrips());
+    }
+
+    /// The campaign has no gate per run, so the book in dust is reached here: the collective exit settles
+    /// windows under the minimum emission weight, a halt opens over it, and the checks hold all along.
+    function test_AtqTheCollectiveExitSettlesWindowsInDustAndAHaltOverItHolds() public {
+        handler.leaveDust(1);
+        assertEq(handler.dustSeasons(), 1, "the collective exit leaves the book in dust");
+        uint256 before = handler.dustWindows();
+        assertGt(before, 0, "windows settled under the minimum emission weight");
+        _check();
+        handler.declareEmergency();
+        assertEq(handler.dustWindows(), before + 1, "the halt settles the window that was open");
+        _check();
+        handler.passTime(30 days);
+        handler.emergencyWithdraw(0);
+        assertEq(staking.totalStaked(), 0, "the last wei left through the hatch");
+        handler.cancelEmergency();
+        assertFalse(staking.emergencyMode(), "and the halt ends");
+        _check();
     }
 
     /// Anti-vacuity and a deterministic path through every added action: the handler's emergency
@@ -269,7 +290,7 @@ contract AtqEmergencySurfaceTest is StdInvariant, Base {
         assertEq(handler.calls("cancelEmergency"), 1, "a short book does not resume after the exits either");
         assertEq(handler.calls("syncAll"), 1); assertEq(handler.calls("syncEquity"), 1);
         assertEq(handler.haircutExits(), 4, "setup: the pot was short, every exit was cut");
-        assertLe(token.balanceOf(address(staking)), 4, "a short pot is paid out to the last wei but the floors");
+        assertLe(Pot.held(staking), 4, "a short pot is paid out to the last wei but the floors");
         handler.syncAll(); _check();
         assertEq(staking.totalPositiveEquity(), 0, "nothing is left to draw on the pot");
     }
