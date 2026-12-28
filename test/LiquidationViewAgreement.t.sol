@@ -38,9 +38,9 @@ contract LiquidationViewAgreementTest is Base {
     /// Drive a real borrower to stake == 0 through interest alone, then require
     /// the views and the enforcer to give the same verdict.
     function test_ViewsAgreeWithEnforcer_WhenInterestConsumesTheStake() public {
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(alice); staking.deposit(2_500e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.borrow(400e18); // comfortably inside the LTV cap
+        vm.prank(alice); staking.borrow(1_000e18); // comfortably inside the LTV cap
 
         // One long jump, one poke. Accrual is index-based, so the whole elapsed
         // interval is applied in a single settlement — and `pokeExpiredLock`
@@ -98,9 +98,9 @@ contract LiquidationViewAgreementTest is Base {
     /// zero days to liquidation and zero health must both mean the enforcer
     /// accepts, and a position the enforcer refuses must show neither.
     function test_HealthAndDaysNeverContradictEachOther() public {
-        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.prank(alice); staking.deposit(10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(alice); staking.borrow(100e18); // small debt: healthy for a long time
+        vm.prank(alice); staking.borrow(1_000e18); // small debt: healthy for a long time
 
         uint256 days_ = staking.daysToLiquidation(alice);
         uint256 health = staking.healthFactor(alice);

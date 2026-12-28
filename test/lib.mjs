@@ -59,13 +59,80 @@ export class Chain {
   async deploy(art, from, args = []) {
     const iface = new ethers.Interface(art.abi);
     const enc = args.length ? iface.encodeDeploy(args) : '0x';
-    const dataHex = art.bytecode + enc.slice(2);
+    const dataHex = (await this._link(art, from)) + enc.slice(2);
     const res = await this._raw(from, undefined, dataHex);
     if (res.execResult.exceptionError) throw new Error('deploy reverted: ' + JSON.stringify(res.execResult.exceptionError));
     const addr = res.createdAddress;
     return new Contract(this, addr, art.abi);
   }
+
+  // Deploys each library the creation code still references and writes its address at the offsets
+  // solc published. A reference without an artefact throws: unlinked code never reaches a tx.
+  async _link(art, from) {
+    let code = art.bytecode;
+    for (const libs of Object.values(art.links ?? {})) {
+      for (const [name, refs] of Object.entries(libs)) {
+        if (!art.libs?.[name]) throw new Error('unlinked library: ' + name);
+        const at = (await this.deploy(art.libs[name], from)).addr.toString().slice(2);
+        for (const { start, length } of refs) {
+          code = code.slice(0, 2 + 2 * start) + at + code.slice(2 + 2 * (start + length));
+        }
+      }
+    }
+    return code;
+  }
 }
+
+// The third constructor argument of the staking for a token without a wallet cap: one cell.
+export const UNCAPPED = ethers.MaxUint256;
+
+// Cell `i` of `staking`, derived here from the creation code and not asked of the contract.
+export function cellOf(art, token, staking, i = 0) {
+  const init = ethers.keccak256(ethers.concat([art.Cell.bytecode,
+    ethers.AbiCoder.defaultAbiCoder().encode(['address'], [token.addr.toString()])]));
+  return ethers.getCreate2Address(staking.addr.toString(), ethers.toBeHex(i, 32), init);
+}
+
+// What custody parked for `who`: paid by the book, refused by the token, read from storage
+// (`Book.parked`, field 6 of the custody book).
+export async function parkedOf(chain, staking, who) {
+  const book = BigInt(ethers.id('blazephoenix.staking.custody')) - 1n;
+  const slot = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [who, book + 6n]));
+  const raw = await chain.vm.stateManager.getStorage(staking.addr, hexToBytes(slot));
+  return raw.length === 0 ? 0n : BigInt(bytesToHex(raw));
+}
+
+// What custody holds, read from the token: the balance of every cell of `staking` that exists.
+export async function heldByCustody(chain, art, token, staking) {
+  let sum = 0n;
+  for (let i = 0; ; i++) {
+    const cell = cellOf(art, token, staking, i);
+    const code = await chain.vm.stateManager.getCode(new Address(hexToBytes(cell)));
+    if (code.length === 0) return sum;
+    sum += BigInt(await token.call('balanceOf', [cell]));
+  }
+}
+
+// A refused transaction whose result nobody reads is a scenario that never happened: every check
+// after it passes on the wrong state. Each one is listed at exit and fails the process.
+const unread = new Set();
+function refused(fn, error, revert) {
+  const at = (new Error().stack.split('\n').find((l) => l.includes('.mjs') && !l.includes('/lib.mjs')) ?? '').trim();
+  const entry = { text: `${fn} -> ${revert ?? error} ${at}` };   // an object: two refusals that read alike are two
+  unread.add(entry);
+  const seen = (v) => () => { unread.delete(entry); return v; };
+  return Object.defineProperties({}, {
+    ok: { enumerable: true, get: seen(false) },
+    error: { enumerable: true, get: seen(error) },
+    revert: { enumerable: true, get: seen(revert) },
+  });
+}
+process.on('exit', () => {
+  if (unread.size === 0) return;
+  console.log(`\n  ${unread.size} refused transaction(s) nobody checked:`);
+  for (const e of unread) console.log('   - ' + e.text);
+  process.exitCode = 1;
+});
 
 export class Contract {
   constructor(chain, addr, abi) { this.chain = chain; this.addr = addr; this.iface = new ethers.Interface(abi); }
@@ -76,7 +143,7 @@ export class Contract {
     const res = await this.chain._raw(from, this.addr, data, value);
     const exErr = res.execResult.exceptionError;
     if (exErr) {
-      return { ok: false, error: exErr.error || String(exErr), revert: decodeRevert(this.iface, res.execResult.returnValue) };
+      return refused(fn, exErr.error || String(exErr), decodeRevert(this.iface, res.execResult.returnValue));
     }
     return { ok: true, logs: res.execResult.logs || [] };
   }

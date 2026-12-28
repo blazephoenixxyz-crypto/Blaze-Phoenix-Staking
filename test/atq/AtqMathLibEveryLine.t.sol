@@ -231,10 +231,13 @@ contract AtqMathLibEveryLineTest is Test {
     }
 
     /// PIN (measured, not judged): the one-word reply is read by its LOW BIT (`and(s, word)`),
-    /// so 2 reads as failure and 3 as success. Fail-closed for even words.
+    /// so 2 reads as failure and 3 as success. Fail-closed for even words. The custody calls the
+    /// second helper, so the pin holds both.
     function test_AtqPinAOneWordReplyIsReadByItsLowBit() public {
         assertFalse(h.rawTransfer(_tok(32, 2, false), address(1), 1), "the word 2 reads as failure");
         assertTrue(h.rawTransfer(_tok(32, 3, false), address(1), 1), "the word 3 reads as success");
         assertTrue(h.rawTransfer(address(0xC0DE1E55), address(1), 1), "an account without code reads as success");
+        assertFalse(h.rawTransferFrom(_tok(32, 2, false), address(2), address(1), 1), "transferFrom: the word 2 is a failure");
+        assertTrue(h.rawTransferFrom(_tok(32, 3, false), address(2), address(1), 1), "transferFrom: the word 3 is a success");
     }
 }

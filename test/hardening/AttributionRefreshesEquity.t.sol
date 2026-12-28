@@ -3,6 +3,8 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
+import {BlazePhoenixCustody} from "../../src/BlazePhoenixCustody.sol";
 
 /// @notice EQUITY-FRESH. Oracle (raw storage, never the code under test): after EVERY transaction
 ///         `totalPositiveEquity` is the sum over all positions of max(stored staked - stored debt, 0)
@@ -75,7 +77,7 @@ contract AttributionRefreshesEquityTest is Base {
     }
 
     function _lose(uint256 x) internal {
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - x);
+        Pot.lose(staking, x);
     }
 
     /// @dev alice: 10M under `aliceLock` days, borrows `aPct` % of her limit. bob: 10M, 90 days,
@@ -148,7 +150,7 @@ contract AttributionRefreshesEquityTest is Base {
         uint256[3] memory eq;
         uint256 sum;
         for (uint256 i; i < 3; ++i) { eq[i] = _trueEq(who[i]); sum += eq[i]; }
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         assertLt(pot, sum, "fixture: the haircut must engage");
 
         uint8[3][6] memory orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
@@ -222,6 +224,8 @@ contract AttributionRefreshesEquityTest is Base {
 
     /// RED at 9731e05. A named position the token refuses to pay: its `lockStep` reverts inside the
     /// batch's try, after its interest was attributed outside it.
+    /// Since E2 a token's refusal parks the payment instead of reverting (test/livetoken/Parking),
+    /// so the refusal is raised where a payment can still revert: custody itself.
     function test_EQUITYFRESH_pokeExpiredLocks_aNamedPositionWhoseNormalisationFailsIsRefreshed() public {
         vm.prank(admin);
         staking.fundEmission(50_000_000e18);
@@ -229,7 +233,7 @@ contract AttributionRefreshesEquityTest is Base {
         vm.warp(block.timestamp + 120 days);
         _guardianPause();
         assertGt(staking.pendingRewards(alice), 0, "fixture: alice has emission to be paid");
-        vm.mockCallRevert(address(token), abi.encodeWithSelector(token.transfer.selector, alice), "refused");
+        vm.mockCallRevert(address(BlazePhoenixCustody), abi.encodeWithSelector(BlazePhoenixCustody.pay.selector, alice), "refused");
 
         uint256 sweeps0 = staking.totalLockSweeps();
         vm.prank(dave);
@@ -369,7 +373,7 @@ contract AttributionRefreshesEquityTest is Base {
         door = bound(door, 0, 4);
         _book(longLock ? 2555 : 90, aPct, cPct);
         vm.warp(block.timestamp + dt);
-        _lose(token.balanceOf(address(staking)) * lossPct / 100);
+        _lose(Pot.held(staking) * lossPct / 100);
         _door(door);
         vm.prank(dave); staking.tripBreaker();
 
@@ -377,7 +381,7 @@ contract AttributionRefreshesEquityTest is Base {
         uint256[3] memory eq;
         uint256 sum;
         for (uint256 i; i < 3; ++i) { eq[i] = _trueEq(who[i]); sum += eq[i]; }
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         assertLt(pot, sum, "fixture: the haircut must engage");
 
         uint8[3][6] memory orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];

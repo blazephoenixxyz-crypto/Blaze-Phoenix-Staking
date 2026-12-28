@@ -8,7 +8,7 @@
 //  this suite treats each remediation as a suspect and attacks the surface it introduced.
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY, MAX_UINT = (1n << 256n) - 1n;
@@ -27,7 +27,7 @@ async function world({ fund = true, actors = 6 } = {}) {
   const users = [];
   for (let i = 0; i < actors; i++) users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   const tk = await chain.deploy(art.Token, admin);
-  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex]);
+  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, ...users]) {
     await tk.send(admin, 'mint', [u.hex, E18(500_000_000)]);
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
@@ -87,11 +87,15 @@ console.log('\n── S2 :: can a large exit starve the remaining stakers? ─�
   const w = await world();
   const { chain, staking, users } = w;
   const whale = users[0], small = users[1];
-  await staking.send(whale, 'deposit', [E18(20_000_000), 90]);
-  await staking.send(small, 'deposit', [E18(500), 90]);          // below the floor on its own
+  await staking.send(whale, 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 90]);
+  await staking.send(small, 'deposit', [E18(1_000), 90]);
   chain.warp(91n * DAY); chain.mine(11);
+  const part = await staking.send(small, 'withdraw', [E18(500)]);   // what stays is below the floor on its own
+  check(part.ok, 'S2: precondition, the small staker keeps 500', `reverted ${part.revert}`);
   const before = BigInt(await staking.call('pendingRewards', [small.hex]));
-  await staking.send(whale, 'withdraw', [E18(20_000_000)]);      // whale leaves entirely
+  const all = (await staking.call('getUserInfo', [whale.hex]))[0];
+  const out = await staking.send(whale, 'withdraw', [all]);      // whale leaves entirely
+  check(out.ok, 'S2: precondition — the whale is out', `reverted ${out.revert}`);
   const weight = BigInt(await staking.call('totalBoostedEffective'));
   const floor = BigInt(await staking.call('MIN_EMISSION_WEIGHT'));
   chain.warp(60n * DAY); chain.mine(11);
@@ -168,7 +172,7 @@ console.log('\n── S4 :: how far can global and per-position accounting drift
   check(await solvent(staking) === true, 'S4: solvency intact throughout');
   // and the gap must close once every position is touched
   chain.mine(11);
-  for (const u of users) await staking.send(u, 'repay', [1n]).catch(() => {});
+  for (const u of users) if ((await staking.call('getUserInfo', [u.hex]))[1] > 0n) await staking.send(u, 'repay', [1n]);
   for (const u of users) await staking.send(u, 'claimRewards', []);
   const ts2 = BigInt(await staking.call('totalStaked'));
   const sum2 = (await Promise.all(users.map(async (u) => BigInt((await staking.call('getUserInfo', [u.hex]))[0]))))
@@ -212,10 +216,12 @@ console.log('\n── S6 :: can the lock re-key be turned into a lever? ──�
   const b0 = BigInt(await staking.call('effectiveBoostOf', [users[0].hex]));
   const u0 = BigInt((await staking.call('getUserInfo', [users[0].hex]))[10]);
   chain.warp(1000n * DAY); chain.mine(11);
-  await staking.send(users[0], 'deposit', [1n, 90]);              // dust top-up, non-extending
+  const top = await staking.send(users[0], 'deposit', [E18(1_000), 90]);   // the smallest top-up, non-extending
+  check(top.ok && BigInt((await staking.call('getUserInfo', [users[0].hex]))[0]) === E18(1_001_000),
+        'S6: setup, the top-up was accepted', `got ${top.revert}`);
   const b1 = BigInt(await staking.call('effectiveBoostOf', [users[0].hex]));
   const u1 = BigInt((await staking.call('getUserInfo', [users[0].hex]))[10]);
-  console.log(`     boost ${b0} → ${b1} bps after a 1-wei non-extending top-up; unlock ${u0} → ${u1}`);
+  console.log(`     boost ${b0} → ${b1} bps after a minimum non-extending top-up; unlock ${u0} → ${u1}`);
   check(u1 === u0, 'S6: a top-up never moves the unlock timestamp', `${u0} → ${u1}`);
   check(b1 <= b0, 'S6: the re-key can only lower the multiplier, never raise it', `${b0} → ${b1}`);
   // and it is self-only: nobody else can trigger it against a position

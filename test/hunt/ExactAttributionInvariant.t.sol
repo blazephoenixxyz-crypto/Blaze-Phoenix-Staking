@@ -31,6 +31,7 @@ import {FullSurfaceHandler} from "../InvariantsFullSurface.t.sol";
 
 contract ExactAttributionInvariantTest is StdInvariant, Base {
     FullSurfaceHandler handler;
+    uint256 internal opening;       // windows in dust the opening counted; the one it left open closes in the walk and counts too
     address[] internal who;
 
     uint256 internal constant DUST = 1e10;   // CONSERVATION_DUST do contrato
@@ -45,6 +46,9 @@ contract ExactAttributionInvariantTest is StdInvariant, Base {
         who = a;
 
         handler = new FullSurfaceHandler(staking, token, a);
+        handler.leaveDust(1);
+        opening = handler.dustWindows();
+        assertEq(handler.dustSeasons(), 1, "setup: the walk opens under the minimum emission weight");
         targetContract(address(handler));
     }
 
@@ -75,6 +79,8 @@ contract ExactAttributionInvariantTest is StdInvariant, Base {
     ///         onde a atribuição forçada pertence — fazê-la a cada passo
     ///         alteraria o estado que o fuzzer está a explorar.
     function afterInvariant() public {
+        assertEq(handler.minimumMissed(), 0, "a deposit or a loan under the minimum was not refused as one");
+        assertGt(handler.dustWindows(), opening, "vacuous run: no window settled under the minimum emission weight");
         uint256 antes = _sumStaked();
         uint256 totalAntes = staking.totalStaked();
 

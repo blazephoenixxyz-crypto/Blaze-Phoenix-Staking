@@ -26,6 +26,7 @@ pragma solidity 0.8.28;
 
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmergencyExitOrderTest is Base {
     uint256 internal constant N = 5;
@@ -48,7 +49,7 @@ contract AtqEmergencyExitOrderTest is Base {
         d = uint256(vm.load(address(staking), bytes32(base + 1)));
     }
     function _equity(address a) internal view returns (uint256) { (uint256 s, uint256 d) = _raw(a); return s > d ? s - d : 0; }
-    function _lose(uint256 amt) internal { vm.prank(address(staking)); token.transfer(address(0xDEAD), amt); }
+    function _lose(uint256 amt) internal { Pot.lose(staking, amt); }
     function _breached() internal view returns (bool) { return staking.backing() + DUST < staking.owed(); }
     function _exit(address who) internal returns (uint256 got) {
         uint256 b = token.balanceOf(who);
@@ -59,34 +60,77 @@ contract AtqEmergencyExitOrderTest is Base {
         for (uint256 k = 0; k < N; k++) { paid[order[k]] = _exit(ppl[order[k]]); sum += paid[order[k]]; }
     }
 
-    /// Ranges: stake 1 token .. the wallet cap; debt none .. the LTV cap; halt after 1 s .. 80 days of
+    /// The crowd. Two of the five are fixed by the seed so that every run visits both small regimes:
+    ///   dust: no debt, 1 wei .. 2 000 tokens less one wei, log-uniform. In at twice the minimum, out
+    ///         by a partial exit once the lock lapsed, then locked again;
+    ///   edge: a loan of the minimum on the smallest stake that carries it. No exit is open while the
+    ///         debt is, so only the interest of the halt takes that stake under 2 000 tokens.
+    /// One in four of the other three is dust too; the rest go from twice the minimum to the wallet cap.
+    function _crowd(uint256[N] memory stakeSeed, uint256[N] memory debtSeed, uint256 dust, uint256 edge)
+        internal returns (uint256[N] memory small)
+    {
+        for (uint256 i = 0; i < N; i++) {
+            uint256 h = uint256(keccak256(abi.encode(stakeSeed[i], i)));
+            if (i == edge || (i != dust && h % 4 != 0)) continue;
+            uint256 mag = (h >> 8) % 22;
+            small[i] = 1 + stakeSeed[i] % (mag == 21 ? 2_000e18 - 1 : 10 ** mag);
+            vm.prank(ppl[i]); staking.deposit(2_000e18, 90);
+        }
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        for (uint256 i = 0; i < N; i++) {
+            if (small[i] != 0) {
+                vm.startPrank(ppl[i]); staking.withdraw(2_000e18 - small[i]); staking.lock(90); vm.stopPrank();
+            } else {
+                vm.prank(ppl[i]); staking.deposit(i == edge ? 2_000e18 : bound(stakeSeed[i], 2_000e18, 15_000_000e18), 90);
+            }
+        }
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.prank(ppl[edge]); staking.borrow(1_000e18);
+        for (uint256 i = 0; i < N; i++) {
+            if (i == edge || small[i] != 0 || debtSeed[i] % 2 == 0) continue;
+            (uint256 s,) = _raw(ppl[i]);
+            vm.prank(ppl[i]);
+            try staking.borrow(bound(debtSeed[i], 1_000e18, s / 2)) {} catch (bytes memory err) {
+                assertEq(bytes4(err), BlazePhoenixStaking.Staking__UtilTooHigh.selector, "setup: only the utilisation cap may refuse");
+            }
+        }
+    }
+    function _assertSmallRegimes(uint256[N] memory small, uint256 dust, uint256 edge) internal view {
+        for (uint256 i = 0; i < N; i++) {
+            if (small[i] == 0) continue;
+            (uint256 s, uint256 d) = _raw(ppl[i]);
+            assertEq(s, small[i], "setup: the dust stake is what the partial exit left");
+            assertEq(d, 0, "setup: the dust stake has no debt");
+        }
+        assertTrue(small[dust] != 0 && small[dust] < 2_000e18, "setup: a debt-free stake under twice the minimum");
+        (uint256 se, uint256 de) = _raw(ppl[edge]);
+        assertEq(de, 1_000e18, "setup: the edge position owes the minimum");
+        assertLt(se, 2_000e18, "setup: interest took an indebted stake under twice the minimum");
+        assertGt(se, de, "setup: the edge position still has equity");
+    }
+
+    /// Ranges: debt-free stake 1 wei .. the wallet cap; indebted stake from just under twice the minimum
+    /// (see `_crowd`); debt none, or the minimum .. the LTV cap; halt after 1 s .. 80 days of
     /// interest; loss 1 wei .. the whole balance but one wei (solvent and breached regimes); entry by
     /// the permissionless breaker or by the guardian; any exit permutation against the identity order.
     function testFuzz_AtqBreachedExitPaysTheSameShareInEveryOrder(
         uint256[N] memory stakeSeed, uint256[N] memory debtSeed, uint256 lossSeed, uint256 timeSeed, uint256 permSeed
     ) public {
-        for (uint256 i = 0; i < N; i++) {
-            vm.prank(ppl[i]); staking.deposit(bound(stakeSeed[i], 1e18, 30_000_000e18), 90);
-        }
-        vm.roll(vm.getBlockNumber() + 11);
-        for (uint256 i = 0; i < N; i++) {
-            if (debtSeed[i] % 2 == 0) continue;
-            (uint256 s,) = _raw(ppl[i]);
-            vm.prank(ppl[i]);
-            try staking.borrow(bound(debtSeed[i], 1, s / 2)) {} catch {}     // the utilisation cap may refuse
-        }
+        uint256[N] memory small = _crowd(stakeSeed, debtSeed, permSeed % N, (permSeed % N + 1 + (permSeed >> 8) % (N - 1)) % N);
         vm.warp(vm.getBlockTimestamp() + bound(timeSeed, 1, 80 days));
         vm.roll(vm.getBlockNumber() + 11);
 
-        _lose(bound(lossSeed, 1, token.balanceOf(address(staking)) - 1));
+        _lose(bound(lossSeed, 1, Pot.held(staking) - 1));
         if (_breached()) { vm.prank(bob); staking.tripBreaker(); }
         else             { vm.prank(keeper); staking.declareEmergency(); }
         for (uint256 i = 0; i < N; i++) staking.syncEquity(ppl[i]);
+        _assertSmallRegimes(small, permSeed % N, (permSeed % N + 1 + (permSeed >> 8) % (N - 1)) % N);
 
         // independent reading of the book the exits draw on
         uint256[N] memory e; uint256 E;
         for (uint256 i = 0; i < N; i++) { e[i] = _equity(ppl[i]); E += e[i]; }
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         assertEq(staking.totalPositiveEquity(), E, "after syncing every position the accumulator is the sum");
 
         uint256[N] memory idn; uint256[N] memory perm;
@@ -145,7 +189,8 @@ contract AtqEmergencyExitOrderTest is Base {
         vm.prank(admin);
         vm.expectRevert(BlazePhoenixStaking.Staking__InvariantBreached.selector);
         staking.cancelEmergency();
-        vm.prank(alice); token.transfer(address(staking), 5_000_000e18);   // made whole again
+        address cell = Pot.cell(staking);
+        vm.prank(alice); token.transfer(cell, 5_000_000e18);   // made whole again
         vm.prank(admin); staking.cancelEmergency();
         assertFalse(staking.emergencyMode(), "a whole book resumes");
     }

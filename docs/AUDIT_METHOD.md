@@ -20,20 +20,26 @@ commit where that was measured. A test that never failed has not been shown to d
 ## 2. A curated mutation guard, not mutation coverage
 
 Every guard is paired, by hand, with one **exact** line of source in `.github/scripts/mutants.py`:
-alter that one line and the named test must go red. Four ways a verdict is void, all reported as
-failures rather than skipped:
+alter that one line and the named test must go red, by an assertion of its own. A test that went red
+because the contract refused before any assertion, or because an assertion about its own set-up
+failed (its message begins with `setup`), is listed apart and not counted as a kill. Six ways a
+verdict is void, all reported as failures rather than skipped:
 
 - the paired test is **already red** at baseline (it is not watching the mutant);
 - the **target line is gone** (`check_targets.py` fails before anything is mutated);
 - the paired test **does not exist**, or the mutated tree **did not compile** (checked before
   INERT, because a failed build leaves the last artefact in place);
+- the **set-up failed**, so the paired test never ran;
+- the failure **names nothing** (a revert without data): a broken fixture looks the same;
 - the mutant's deployed bytecode is **byte-identical** to pristine (INERT — usually a masked or
   dead branch), flagged separately so it cannot masquerade as a caught mutant.
 
-The run needs a green suite and rewrites `src/` in place — run it alone. What this buys over
-coverage: each mutant names the sentence it falsifies. What it does not buy: any statement about
-the mutants nobody wrote. There is no mutation score; the register is the population, and the
-register is deliberately small.
+CI runs the whole list in eight shards (job `mutants`), and every shard first judges three controls:
+an edit that does not compile, one that breaks the set-up and one that makes the contract refuse
+before the test asserts. None of the three may count as a kill. The run rewrites `src/` in place, so
+locally run it alone. What this buys over coverage: each mutant names the sentence it falsifies.
+What it does not buy: any statement about the mutants nobody wrote. There is no mutation score; the
+register is the population.
 
 Constants are mutated too, by value. A test that reads a constant back from the contract moves
 with the mutant and cannot catch it, so constants are pinned by **literal** oracles taken from the
@@ -122,7 +128,8 @@ bytecode unless a revision is quoted.
 - No probability that the contract is correct, and no score. The absence of a mutant is not
   evidence of safety.
 - No mutation coverage of any population other than the register.
-- No fork traffic, no mainnet state (the `.mjs` suites are a real EVM, but offline and synthetic).
+- No fork traffic and no mainnet state in CI (the `.mjs` suites are a real EVM, but offline and
+  synthetic). The fork suites, in `test/fork/`, run only with a key and are no gate.
 - The refusal census measures *mention*, not reachability (§5).
 - Halmos is report-only and `forge test` does not execute `check_` functions; passing CI does not
   mean those specs hold.

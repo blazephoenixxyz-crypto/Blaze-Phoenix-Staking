@@ -7,3 +7,4 @@ broadcast/
 
 # Generated contract reference — built in CI, never committed
 docs-api/
+__pycache__/

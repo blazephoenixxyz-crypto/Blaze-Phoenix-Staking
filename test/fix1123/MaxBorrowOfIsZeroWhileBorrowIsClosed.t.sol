@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice `maxBorrowOf` answers "the largest amount `borrow` would accept right now". `borrow`
 ///         is closed while paused, in an emergency and under a hard breach (`backing + DUST <
@@ -31,15 +32,15 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
 
     /// An external loss of the pot reads the same to `_hardBreach()` as a recorded one.
     function _breach() internal {
-        pot = token.balanceOf(address(staking));
-        vm.prank(address(staking));
-        token.transfer(SINK, pot);
+        pot = Pot.held(staking);
+        Pot.loseTo(staking, pot, SINK);
         assertLt(staking.backing() + DUST, staking.owed(), "setup: hard breach");
     }
 
     function _restore() internal {
+        address cell = Pot.cell(staking);
         vm.prank(SINK);
-        token.transfer(address(staking), pot);
+        token.transfer(cell, pot);
         assertTrue(staking.isSolvent(), "setup: the book is solvent again");
     }
 
@@ -49,7 +50,7 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
         assertEq(maxAvail, 0, "getUserInfo.maxBorrowAvailable publishes room borrow refuses");
         vm.prank(alice);
         vm.expectRevert(sel);
-        staking.borrow(1);
+        staking.borrow(1_000e18);
     }
 
     function test_MaxBorrowOfIsZeroWhileBorrowIsClosed_HardBreach() public {
@@ -96,9 +97,9 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
     }
 
     /// Bidirectional over the same block: m > 0 implies borrow(m) is accepted; a closed regime
-    /// publishes 0 and refuses borrow(1) with the regime's own selector.
+    /// publishes 0 and refuses the smallest borrow with the regime's own selector.
     function testFuzz_MaxBorrowOfIsPositiveOnlyWhereBorrowAcceptsIt(uint256 stake, uint8 regime) public {
-        stake = bound(stake, 1e15, 3_000_000e18);
+        stake = bound(stake, 2_000e18, 3_000_000e18);
         regime = uint8(bound(regime, 0, 3));
         _position(stake);
         bytes4 sel;
@@ -116,14 +117,14 @@ contract MaxBorrowOfIsZeroWhileBorrowIsClosedTest is Base {
         }
         uint256 m = staking.maxBorrowOf(alice);
         if (regime == 0) {
-            assertGt(m, 0, "open book, positive stake");
+            assertGt(m, 0, "open book, room for the smallest borrow");
             vm.prank(alice);
             staking.borrow(m);
         } else {
             assertEq(m, 0, "closed regime publishes room");
             vm.prank(alice);
             vm.expectRevert(sel);
-            staking.borrow(1);
+            staking.borrow(1_000e18);
         }
     }
 }

@@ -43,13 +43,18 @@ contract AuditBit4ClockTest is Base {
         for (uint256 i; i < borrowers.length; ++i) s += _tracked(borrowers[i]);
     }
 
-    function _borrower(uint256 i, uint256 lockDays) internal returns (address who) {
+    function _borrower(uint256 i, uint256 lockDays) internal returns (address) {
+        return _borrower(i, lockDays, type(uint256).max);
+    }
+
+    /// `loan`, or the most the position may borrow if that is less.
+    function _borrower(uint256 i, uint256 lockDays, uint256 loan) internal returns (address who) {
         who = address(uint160(0x5000 + i));
         token.mint(who, 500_000_000e18);
         vm.prank(who); token.approve(address(staking), type(uint256).max);
         vm.prank(who); staking.deposit(1_000_000e18, lockDays);
         uint256 maxB = staking.maxBorrowOf(who);
-        vm.prank(who); staking.borrow(maxB);
+        vm.prank(who); staking.borrow(loan < maxB ? loan : maxB);
         borrowers.push(who);
     }
 
@@ -142,15 +147,38 @@ contract AuditBit4ClockTest is Base {
 
     // ── clear on the clocks where equity and weight part ─── ────────────────────────
 
+    /// Bob keeps 100 BZPX under a 90-day lock: a pure weight below the minimum emission weight, where the
+    /// pure yield is damped. No deposit is that small, so he deposits the minimum, waits out the lock,
+    /// withdraws the rest and locks again. Called first, before the clock the tests measure starts.
+    function _bobInDust() internal {
+        vm.prank(bob); staking.deposit(1_000e18, 90);
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.prank(bob); staking.withdraw(900e18);
+        vm.prank(bob); staking.lock(90);
+    }
+
+    /// The regime, read once the borrowers are in: they owe, so bob's is the whole pure weight.
+    function _assertPureDust() internal view {
+        uint256 pure_ = staking.totalBoostedPure();
+        assertGt(pure_, 0, "setup: a pure weight");
+        assertLt(pure_, 1_000e18, "setup: the pure weight is under the minimum emission weight");
+        (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(bob);
+        assertEq(staked, 100e18, "setup: bob keeps 100 BZPX");
+        (, uint256 unlock,,) = staking.lockInfoOf(bob);
+        assertEq(unlock, vm.getBlockTimestamp() + 90 days, "setup: bob's lock starts with the clock of the test");
+    }
+
     /// A borrower carries a poke batch: its own interest is attributed first and its equity
     /// refreshed, the borrower window skips the carrier, its weights stay where its last resync
     /// left them. `totalPositiveEquity` is then BELOW the equity the weights were built on.
     function _carrier(uint256 idleDays) internal {
+        _bobInDust();
         address a = _borrower(0, 2555);
-        vm.prank(bob); staking.deposit(100e18, 90);
-        vm.roll(block.number + 11);
-        vm.warp(block.timestamp + idleDays * 1 days);
-        vm.roll(block.number + 12);
+        _assertPureDust();
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.warp(vm.getBlockTimestamp() + idleDays * 1 days);
+        vm.roll(vm.getBlockNumber() + 12);
         uint256 weight = _tracked(a);
         uint256 equity = staking.totalPositiveEquity();
         address[] memory l = new address[](1); l[0] = bob;
@@ -166,11 +194,14 @@ contract AuditBit4ClockTest is Base {
     function test_BIT4_staysClearWhenACarrierIsAttributedWithoutResync_12y() public { _carrier(12 * 365); }
     function test_BIT4_staysClearWhenACarrierIsAttributedWithoutResync_30y() public { _carrier(30 * 365); }
 
-    /// Emergency: `syncEquity` attributes the frozen interest and refreshes equity, weights unchanged.
+    /// Emergency: `syncEquity` attributes the frozen interest. In 60 years it passes the debt of every loan here. A
+    /// position at the most it could borrow is under water by then: the sync writes it off, weight included. One that
+    /// borrowed 30% still has equity and keeps its weight, so at the end the weights are above maxBoost x totalStaked,
+    /// and only a bound that counts the attributed interest stays clear.
     function test_BIT4_staysClearThroughAnEmergencySync() public {
-        for (uint256 i; i < 60; ++i) _borrower(i, 2555);
+        for (uint256 i; i < 60; ++i) _borrower(i, 2555, i % 2 == 0 ? type(uint256).max : 300_000e18);
         vm.roll(block.number + 11);
-        vm.warp(block.timestamp + 30 * 365 days);
+        vm.warp(block.timestamp + 60 * 365 days);
         vm.roll(block.number + 12);
         _guardian();
         vm.prank(keeper); staking.declareEmergency();
@@ -179,6 +210,8 @@ contract AuditBit4ClockTest is Base {
             staking.syncEquity(borrowers[i]);
             _assertSoundReading("emergency, syncing");
         }
+        assertGt(staking.totalBoostedEffective() * BASE, staking.totalStaked() * staking.boostByDays(2555),
+            "setup: the weights are above maxBoost x totalStaked");
         assertEq(staking.totalBoostedEffective(), _sumTracked(), "accumulator == sum of tracked weights");
     }
 
@@ -187,11 +220,12 @@ contract AuditBit4ClockTest is Base {
     /// with every borrower synced.
     function testFuzz_BIT4_staysClearOnEveryClock(uint256 n, uint256 lockDays, uint256 idleDays, uint256 door) public {
         n = bound(n, 1, 24); lockDays = bound(lockDays, 90, 2555); idleDays = bound(idleDays, 1, 60 * 365);
+        _bobInDust();
         for (uint256 i; i < n; ++i) _borrower(i, lockDays);
-        vm.prank(bob); staking.deposit(100e18, 90);
-        vm.roll(block.number + 11);
-        vm.warp(block.timestamp + idleDays * 1 days);
-        vm.roll(block.number + 12);
+        _assertPureDust();
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.warp(vm.getBlockTimestamp() + idleDays * 1 days);
+        vm.roll(vm.getBlockNumber() + 12);
         door = door % 3;
         if (door == 0) {
             vm.prank(keeper); staking.claimRewards();

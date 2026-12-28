@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice MORPH-1103. Three readings that each reader used to write for itself are now one
 ///         primitive each, the reader being the only coordinate: the page of the locker
@@ -98,9 +99,10 @@ contract MorphismParityTest is Base {
         vm.prank(alice);
         staking.deposit(1_000e18, 90);
         _sameRatio();
-        token.mint(address(staking), 7e18);
+        address cell = Pot.cell(staking);
+        token.mint(cell, 7e18);
         _sameRatio();
-        bytes memory balCall = abi.encodeWithSelector(token.balanceOf.selector, address(staking));
+        bytes memory balCall = abi.encodeWithSelector(token.balanceOf.selector, cell);
         vm.mockCall(address(token), balCall, abi.encode(staking.owed() / 3));
         assertFalse(staking.isSolvent(), "setup: the pot reads short");
         _sameRatio();

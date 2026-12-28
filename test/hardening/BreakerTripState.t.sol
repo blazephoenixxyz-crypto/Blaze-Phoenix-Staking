@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice B-14. What the trip records. The breaker stores no ratio: the pro-rata haircut is
 ///         computed live in `emergencyWithdraw`. What it does store is pinned here, for both the
@@ -29,7 +30,7 @@ contract BreakerTripStateTest is Base {
     function test_B14_tripBreakerRecordsTheTrip() public {
         _borrowBook();
         uint256 idx0 = staking.accInterestPerDebt();
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - 1_000e18);
+        Pot.lose(staking, 1_000e18);
         staking.tripBreaker();
         _assertTripped();
         assertGt(staking.accInterestPerDebt(), idx0, "the elapsed slice was charged at the trip");

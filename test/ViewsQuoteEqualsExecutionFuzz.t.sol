@@ -40,16 +40,17 @@ contract ViewsQuoteEqualsExecutionFuzzTest is Base {
         vm.prank(admin); staking.fundEmission(30_000_000e18);
         vm.prank(alice); staking.deposit(k.a, k.lockA);
         vm.prank(carol); staking.deposit(k.c, 90);
-        uint256 debt = (k.c * 50 / 100) * k.borrowBps / 10_000;
+        // no debt at 0 bps, else from the smallest accepted borrow up to carol's whole LTV room
+        uint256 debt = k.borrowBps == 0 ? 0 : 1_000e18 + (k.c * 50 / 100 - 1_000e18) * k.borrowBps / 10_000;
         if (debt > 0) { vm.prank(carol); staking.borrow(debt); }
         vm.warp(t0 + k.dt);
         vm.roll(n0 + 11);
     }
 
     function _bound(Book memory k) internal pure returns (Book memory) {
-        k.a         = bound(k.a, 1_000e18, 20_000_000e18);
+        k.a         = bound(k.a, 1_000e18, 15_000_000e18);
         k.lockA     = bound(k.lockA, 90, 2555);
-        k.c         = bound(k.c, 1_000e18, 20_000_000e18);
+        k.c         = bound(k.c, 2_000e18, 15_000_000e18);
         k.borrowBps = bound(k.borrowBps, 0, 10_000);
         k.dt        = bound(k.dt, 1 hours, 3 * 365 days);
         return k;

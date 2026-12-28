@@ -20,7 +20,8 @@ pragma solidity 0.8.28;
 //    full pool, start to end         -> delivery = E_end; the reserve ends at zero and the sweep
 //                                       has nothing to send (Staking__ZeroAmount)
 //    empty pool in the first year    -> delivery = E_end − one year at R0
-//    a single 1-wei position         -> delivery = E_end · 1 / 1e21 = 135 000 wei (the MIN_EMISSION_WEIGHT throttle)
+//    a single 1-wei position         -> delivery = (E_end − 90 days at R0) · 1 / 1e21 = 129 267 wei (the
+//                                       MIN_EMISSION_WEIGHT throttle); 1 wei is what an exit leaves, 90 days in
 //    empty pool for the whole programme -> the sweep sends all 135 000 000e18 to the treasury
 //    under-funded window (10M)       -> pays what exists and stops (reserve clamp)
 //    lone lock left untouched past its unlockTime -> delivery = E(unlock) + (E_end − E(unlock)) · 1.00x/1.25x;
@@ -38,7 +39,7 @@ contract EmissionDeliveryIndexTest is Base {
     uint256 internal constant E_END             = 135_000_000e18;                          // 90M + 24M + 12M + 6M + 3M
     uint256 internal constant ONE_YEAR_AT_R0    = 23_249_999_999_999_999_992_896_000;      // 23.25M − 7 104 000 wei
     uint256 internal constant AFTER_EMPTY_YEAR  = 111_750_000_000_000_000_007_104_000;      // E_END − ONE_YEAR_AT_R0
-    uint256 internal constant ONE_WEI_DELIVERED = 135_000;                                 // ⌊E_END / 1e21⌋
+    uint256 internal constant ONE_WEI_DELIVERED = 129_267;                                 // ⌊(E_END − R0 · 90 days) / 1e21⌋
     uint256 internal constant E_AT_UNLOCK       = 46_499_999_999_999_999_989_056_000;      // E(start + 730 days), the first turn
     uint256 internal constant DUST              = 1e10;                                    // CONSERVATION_DUST
 
@@ -78,8 +79,16 @@ contract EmissionDeliveryIndexTest is Base {
         assertEq(staking.rewardReserve(), ONE_YEAR_AT_R0, "the empty window stays in the reserve, for the sweep");
     }
 
+    /// No deposit is under 1,000 BZPX: the 1-wei position is what an exit leaves once the 90-day
+    /// lock is over. The reserve is empty until then, so the window is [90 days, the close]:
+    /// 135 000 000e18 − 737 252 663 622 526 636 · 7 776 000 = 129 267 123 287 671 232 878 464 000 wei
+    /// of schedule, times 1 / 1e21.
     function test_OneWeiCannotCaptureTheSchedule() public {
-        vm.prank(alice); staking.deposit(1, 730);                // tbe = 1 wei
+        vm.prank(alice); staking.deposit(1_000e18, 90);
+        vm.warp(staking.emissionStart() + 90 days); vm.roll(vm.getBlockNumber() + 11);
+        vm.startPrank(alice); staking.withdraw(1_000e18 - 1); staking.lock(730); vm.stopPrank();
+        assertEq(staking.totalBoostedEffective(), 1, "setup: the whole weight is one wei");
+        assertEq(staking.totalRewardDistributed(), 0, "setup: nothing was released before the window");
         vm.prank(admin); staking.fundEmission(135_000_000e18);
         vm.warp(staking.emissionEnd()); vm.roll(block.number + 2);
 

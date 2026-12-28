@@ -83,6 +83,25 @@ the line, the EC-9 split loss.
 
 > Measured on tree `541b97b` with the previous 90M schedule; the campaign re-runs in CI.
 
+### The draws since the 1,000 BZPX minimum
+
+`deposit` now refuses less than 1,000 BZPX. The sampling above is the one registered before the first
+run and stays as it was; the walk now draws (MIN = 1,000 BZPX, cap = 15,000,000 BZPX):
+
+- **Deposit amount:** one draw in five from 1, MIN-1, MIN, MIN+1, 2 MIN, 10 MIN, 100 MIN, cap-1, cap,
+  cap+1; two in five log-uniform and two in five uniform, both in MIN..cap.
+- **A new action, a collective exit:** when the last lock ends within 120 days, time passes to 11
+  blocks after its end, everyone leaves, and one wallet keeps dust: 1 wei, 2..1e6 wei, or 1 BZPX to one
+  wei below MIN, one third each. Otherwise it is an ordinary withdraw. The windows settled over that
+  dust are counted apart from those of an opening: a run of 24 sequences or more, at 160 actions or
+  more, asserts at least one, and `test_ECW_theDrawnExitSettlesWindowsOnDust` asserts it in the suite.
+- **Openings:** one sequence in three opens on dust, followed by a first funding. Three in eight of the
+  rest are SCHEDULE sequences, still one in four of all; they draw no collective exit.
+
+Every result below belongs to the earlier draws, on tree `541b97b`. The same seeds now draw other walks,
+so a case below replays only on that tree. `test/montecarlo/EmissionCurveGap.t.sol` now replays
+`(0, 1, 161)`, which shows the same effect as `(1, 13, 161)` below.
+
 ### The first run, as it happened
 
 The first run on the campaign seeds did not complete, and the cause was the test file, not the
@@ -132,8 +151,9 @@ Every one of the 26 clean full closes released 90,000,000e18 exactly (EC-10).
 - **EC-9.** A window settled in pieces lost at most 3 wei against the window settled once, with
   at most 5 pieces.
 - **EC-7.** The largest gap, 1,681,405.17 BZPX at `(1, 13, 161)`, is the forced close of a
-  sequence in which one lock lapsed and was never touched again. It is replayed and taken apart
-  in `test/montecarlo/EmissionCurveGap.t.sol`: the gap is the boost that lock stopped earning at
+  sequence in which one lock lapsed and was never touched again. It was replayed and taken apart
+  in `test/montecarlo/EmissionCurveGap.t.sol`, which since the 1,000 BZPX minimum replays
+  `(0, 1, 161)`, another book with the same effect: the gap is the boost that lock stopped earning at
   its `unlockTime`, still booked as distributed because the position was not touched, and quoted
   to nobody. One call to `pokeExpiredLock` by any address pays the position exactly its quote
   and moves 1,681,405,174,094,088,484,754,067 wei back to `rewardReserve`, where a second treasury

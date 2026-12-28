@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {EmissionShareHandler} from "./EmissionShareInvariant.t.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice I7 for the reward debts: `_checkpoint` rounds `rewardDebt` and `pureYieldDebt` UP.
 ///
@@ -14,11 +15,16 @@ import {EmissionShareHandler} from "./EmissionShareInvariant.t.sol";
 /// floor(w·A1) − ceil(w·A0) <= w·(A1 − A0), so Σ paid <= Σ distributed, in both channels.
 ///
 /// RED at 1f54743 (debts floored), GREEN with the debts rounded up.
+///
+/// A deposit is 1,000 tokens at least, so dust weights come from exits: the crumbs are left BEFORE the
+/// emission is funded (or the loan opened). Nothing was distributed by then, so the windows at full
+/// weight leave no cushion that could hide an overpaid wei.
 contract DebtRoundsUpTest is Base {
     uint256 constant WAD = 1e18;
     /// Slot of the private `_users` mapping, as in BlazePhoenixStaking.t.sol. Every read checks
     /// the staked word against `getUserInfo`, so a layout change fails loudly.
     uint256 constant USERS_SLOT = 36;
+    uint256 constant MIN_AMOUNT = 1_000e18;
     uint256 constant OFF_REWARD_DEBT = 2;
     uint256 constant OFF_PURE_DEBT = 3;
     uint256 constant OFF_BE = 6;   // trackedBoostedEffective
@@ -41,36 +47,70 @@ contract DebtRoundsUpTest is Base {
     function _assertWhole(string memory tag) internal view {
         assertLe(staking.totalRewardsPaid(), staking.totalRewardDistributed(), string.concat(tag, ": paid above distributed"));
         assertGe(
-            token.balanceOf(address(staking)),
+            Pot.held(staking),
             staking.totalStaked() + staking.rewardReserve() + staking.protocolReserve(),
             string.concat(tag, ": balance below principal plus reserves")
         );
     }
 
+    /// `a` enters, waits its 90 days and leaves all but `keep` wei: unlocked, unboosted, eleven blocks on.
+    function _leave(address a, uint256 keep) internal {
+        uint256 enters = keep < MIN_AMOUNT ? MIN_AMOUNT : keep + 1;
+        vm.prank(a);
+        staking.deposit(enters, 90);
+        vm.warp(vm.getBlockTimestamp() + 90 days);
+        vm.roll(vm.getBlockNumber() + 11);
+        vm.prank(a);
+        staking.withdraw(enters - keep);
+        (uint256 st,,,,,,,,,,,,,) = staking.getUserInfo(a);
+        assertEq(st, keep, "setup: the remainder is not the one asked for");
+    }
+
+    /// The scenario opens on a book in dust that never distributed a wei.
+    function _assertOpensInDust() internal view {
+        uint256 w = staking.totalBoostedEffective();
+        assertGt(w, 0, "setup: nobody is inside");
+        assertLt(w, 1_000e18, "setup: the book is not under the minimum emission weight");
+        assertEq(staking.totalRewardDistributed(), 0, "setup: the entry left a cushion");
+        assertEq(staking.accRewardPerShare(), 0, "setup: the emission index already moved");
+        assertEq(staking.accPureYieldPerShare(), 0, "setup: the pure index already moved");
+    }
+
     // ── the shrunk sequence (invariant_ATK_INV_paidLeDistributedLeCurveLeCap, dust tbe 3.2e9) ──
 
     function _replay() internal {
+        h = new EmissionShareHandler(staking, token, false);
+        h.stake(1, MIN_AMOUNT);
+        h.stake(3, MIN_AMOUNT);
+        h.warp(90 days);
+        h.unstake(1, MIN_AMOUNT - 7904);
+        h.unstake(3, MIN_AMOUNT - (3153600000 + 24404 + 6067));
         vm.prank(admin);
         staking.fundEmission(135_000_000e18);
-        h = new EmissionShareHandler(staking, token);
-        h.stake(20405, 7904);
+        _assertOpensInDust();
         h.warp(2512104316065048546728235137552254);
         h.claim(11);
         h.warp(3100);
         h.warp(90);
-        h.stake(24075, 6067);
-        h.stake(22179, 24404);
+        h.unstake(24075, 6067);
+        h.unstake(22179, 24404);
         h.warp(600);
         h.claim(8669);
         h.warp(11000);
         h.warp(69120000);
         h.unstake(917014145060871325680039935, 822030486856125219702111194921492861426133);
         h.warp(5666);
-        h.stake(2043, 3153600000);
+        h.unstake(2043, 3153600000);
         h.unstake(2917, 12500);
+        // five windows settle; the handler looked at the book before the funding, so it counts from the second
+        assertEq(h.dustWindows(), 4, "setup: the replay did not settle in dust");
+        assertEq(h.minimumMissed(), 0, "setup: a deposit under the minimum was not refused as one");
+        assertGt(staking.totalRewardsPaid(), 0, "setup: the replay paid nothing");
+        assertLt(staking.totalBoostedEffective(), 1_000e18, "setup: the replay left the dust");
     }
 
-    /// Shrunk on the earlier 10-year curve, where floored debts made the 15th call pay 1 wei above
+    /// The top-ups of the shrunk sequence are exits of the same wei here: both change a dust weight, and
+    /// the second is the one a wallet can still do. Shrunk on the earlier 10-year curve, where floored debts made the 15th call pay 1 wei above
     /// distributed (522543379 > 522543378). On the 8-year curve the same calls no longer reach a
     /// checkpoint product that pays above, so this stays as a replay that must keep paying no more
     /// than distributed; the one wei the round-up costs is measured by
@@ -150,21 +190,22 @@ contract DebtRoundsUpTest is Base {
         vm.roll(bn);
     }
 
+    /// Each leaves all but a crumb: seed, seed + 7, ... wei. The book opens in dust.
     function _sybils(uint256 n, uint256 seed) internal {
-        clk = block.timestamp;
-        bn = block.number;
         for (uint256 i = 0; i < n; i++) {
             address a = address(uint160(0x5000 + i));
             token.mint(a, 1e30);
             vm.prank(a);
             token.approve(address(staking), type(uint256).max);
-            vm.prank(a);
-            staking.deposit(seed + i * 7, 90);
+            _leave(a, seed + i * 7);
             syb.push(a);
         }
+        clk = vm.getBlockTimestamp();
+        bn = vm.getBlockNumber();
+        _assertOpensInDust();
     }
 
-    /// One window per step; each sybil resyncs once, with the deposit in [1, grind] whose fresh
+    /// One window per step; each sybil resyncs once, with the exit in [1, grind] whose fresh
     /// debt drops the largest fraction (picked off-chain style, on a snapshot). Then all settle.
     function _grind(uint256 windows, uint256 grind, uint256 dt, bool pureChannel) internal {
         for (uint256 k = 0; k < windows; k++) {
@@ -175,7 +216,7 @@ contract DebtRoundsUpTest is Base {
                 for (uint256 d = 1; d <= grind; d++) {
                     uint256 snap = vm.snapshotState();
                     vm.prank(syb[i]);
-                    staking.deposit(d, 90);
+                    staking.withdraw(d);
                     uint256 f = pureChannel
                         ? mulmod(_word(syb[i], OFF_BP), staking.accPureYieldPerShare(), WAD)
                         : mulmod(_word(syb[i], OFF_BE), staking.accRewardPerShare(), WAD);
@@ -186,7 +227,7 @@ contract DebtRoundsUpTest is Base {
                     }
                 }
                 vm.prank(syb[i]);
-                staking.deposit(best, 90);
+                staking.withdraw(best);
             }
         }
         _tick(0, 11);
@@ -196,23 +237,24 @@ contract DebtRoundsUpTest is Base {
         }
     }
 
-    /// Emission channel, 2 sybils × 100 windows of 12 s: floored, paid ended 49 wei above distributed.
+    /// Emission channel, 2 sybils × 100 windows of 12 s: floored, paid ends 64 wei above distributed.
     function test_I7_rewardDebt_grindingSybilsCannotPayAboveDistributed() public {
+        _sybils(2, 1800);
         vm.prank(admin);
         staking.fundEmission(135_000_000e18);
-        _sybils(2, 1000);
         _grind(100, 8, 12, false);
+        assertGt(staking.totalRewardsPaid(), 0, "the emission channel paid nothing, so nothing was measured");
         _assertWhole("I7 emission grind");
     }
 
     /// Pure-yield channel: no emission is funded, so every count is pure yield; a borrower's
     /// interest feeds dust pure weights. A loan leaves the balance, so only the counters are read.
     function test_I7_pureYieldDebt_grindingSybilsCannotPayAboveDistributed() public {
+        _sybils(2, 1800);
         vm.prank(bob);
         staking.deposit(10_000_000e18, 90);
         vm.prank(bob);
         staking.borrow(4_000_000e18);
-        _sybils(2, 1000);
         _grind(100, 8, 1 days, true);
         assertGt(staking.totalRewardsPaid(), 0, "the pure channel paid nothing, so nothing was measured");
         assertLe(staking.totalRewardsPaid(), staking.totalRewardDistributed(), "I7 pure grind: paid above distributed");
@@ -229,39 +271,58 @@ contract DebtRoundsUpTest is Base {
     /// Both checkpointed debts are the ceiling of weight·acc/WAD, for any weight and accumulator.
     function testFuzz_I7_checkpointRoundsBothDebtsUp(uint256 first, uint256 amt, uint256 dt) public {
         // Bounded so both accumulators move (with acc == 0 floor and ceiling coincide): a weight
-        // of at least one token and a day of a 4M loan's interest; the top-up may be dust.
-        // The clock reaches the last second of the 8-year programme (2920 days); deposits and locks
-        // are refused from the close on.
-        _checkpointCase(bound(first, 1e18, 1_000_000e18), bound(amt, 1, 1_000_000e18), bound(dt, 1 days, 2920 days - 1));
+        // of at least one token and a day of a 4M loan's interest; the change of weight may be dust.
+        // The clock reaches the last second of the 8-year programme (2920 days, 90 of them gone when the
+        // case starts from an exit); deposits and locks are refused from the close on.
+        first = bound(first, 1e18, 1_000_000e18);
+        amt = bound(amt, 1, 1_000_000e18);
+        _checkpointCase(first, amt, bound(dt, 1 days, (_fromAnExit(first, amt) ? 2830 days : 2920 days) - 1));
     }
 
     /// The clock edges of the fuzz, pinned: the first day, the last second a 90-day top-up fits,
     /// the second after it, and the last second of the programme.
     function test_I7_checkpointRoundsBothDebtsUp_atTheClockEdges() public {
-        uint256[4] memory dts = [uint256(1 days), 2920 days - 90 days, 2920 days - 90 days + 1, 2920 days - 1];
-        for (uint256 i; i < dts.length; ++i) {
+        uint256[4] memory dts = [uint256(1 days), 2830 days - 90 days, 2830 days - 90 days + 1, 2830 days - 1];
+        for (uint256 i; i < 2 * dts.length; ++i) {
             uint256 snap = vm.snapshotState();
-            _checkpointCase(1e18 + 7, 3, dts[i]);
+            // every edge twice: three wei out, and the smallest top-up in (an exit too once no lock fits)
+            _checkpointCase(1e18 + 7, i % 2 == 0 ? 3 : MIN_AMOUNT + 3, dts[i / 2]);
             vm.revertToStateAndDelete(snap);
         }
     }
 
+    /// A weight, or a change of weight, under the minimum deposit takes an exit: the position is built
+    /// first, in the first 90 days of the programme.
+    function _fromAnExit(uint256 first, uint256 amt) internal pure returns (bool) {
+        return first < MIN_AMOUNT || amt < MIN_AMOUNT;
+    }
+
     function _checkpointCase(uint256 first, uint256 amt, uint256 dt) internal {
-        assertEq(staking.emissionEnd(), block.timestamp + 2920 days, "fixture: the programme starts now");
+        uint256 left = 2920 days;
+        assertEq(staking.emissionEnd(), vm.getBlockTimestamp() + left, "fixture: the programme starts now");
+        bool topUp = amt >= MIN_AMOUNT;
+        if (_fromAnExit(first, amt)) {
+            _leave(alice, first);
+            left -= 90 days;
+            // the 90-day lock a deposit would have carried, unless she has to leave before it ends
+            if (topUp || dt >= 90 days) { vm.prank(alice); staking.lock(90); }
+        } else {
+            vm.prank(alice);
+            staking.deposit(first, 90);
+        }
         vm.prank(admin);
         staking.fundEmission(135_000_000e18);
         vm.prank(bob);
         staking.deposit(10_000_000e18, 90);
         vm.prank(bob);
         staking.borrow(4_000_000e18);
+        vm.warp(vm.getBlockTimestamp() + dt);
+        vm.roll(vm.getBlockNumber() + 11);
         vm.prank(alice);
-        staking.deposit(first, 90);
-        vm.warp(block.timestamp + dt);
-        vm.roll(block.number + 11);
-        vm.prank(alice);
-        // A 90-day top-up fits until 90 days before the close; in the last 90 days no lock fits, so
-        // the weight-changing checkpoint is a partial withdraw (her own 90-day lock has long ended).
-        if (dt <= 2920 days - 90 days) staking.deposit(amt, 90);
+        // A 90-day top-up fits until 90 days before the close; in the last 90 days no lock fits, and
+        // under the minimum no top-up does, so there the weight-changing checkpoint is a partial
+        // withdraw (her own 90-day lock, if she took one, has ended).
+        if (topUp && dt <= left - 90 days) staking.deposit(amt, 90);
         else staking.withdraw(amt < first ? amt : first - 1);
         assertGt(staking.accRewardPerShare(), 0, "no emission accrued");
         assertGt(staking.accPureYieldPerShare(), 0, "no pure yield accrued");
@@ -284,24 +345,33 @@ contract DebtRoundsUpTest is Base {
 
     // ── the round-up, measured where it pays: the window after a checkpoint ──────────────────
 
-    /// A deposit, a top-up `dt1` later (the checkpoint: debt = ceil(w·A0/WAD)), a claim `dt2`
-    /// after it. Returns what the claim paid, the weight w and the accumulator at both ends. The
-    /// position holds a 365-day lock throughout and has no debt, so the live weight is the tracked
-    /// one, the claim pays the whole window and the pure channel is empty.
-    function _windowAfterCheckpoint(uint256 first, uint256 topUp, uint256 dt1, uint256 dt2)
+    /// A position of `first` wei, its weight changed `dt1` later (the checkpoint: debt =
+    /// ceil(w·A0/WAD)), a claim `dt2` after it. Returns what the claim paid, the weight w and the
+    /// accumulator at both ends. From the minimum up the change is a top-up; under it, an exit of that
+    /// many wei. Both leave a 365-day lock over the measured window and no debt, so the live weight is
+    /// the tracked one, the claim pays the whole window and the pure channel is empty.
+    function _windowAfterCheckpoint(uint256 first, uint256 change, uint256 dt1, uint256 dt2)
         internal
         returns (uint256 paid, uint256 w, uint256 a0, uint256 a1)
     {
-        uint256 t0 = block.timestamp;
-        uint256 n0 = block.number;
+        _leave(alice, first);
+        assertEq(staking.totalRewardDistributed(), 0, "setup: the entry left a cushion");
+        uint256 t0 = vm.getBlockTimestamp();
+        uint256 n0 = vm.getBlockNumber();
         vm.prank(admin);
         staking.fundEmission(135_000_000e18);
-        vm.prank(alice);
-        staking.deposit(first, 365);
+        if (change >= MIN_AMOUNT) { vm.prank(alice); staking.lock(365); }
         vm.warp(t0 + dt1);
         vm.roll(n0 + 11);
-        vm.prank(alice);
-        staking.deposit(topUp, 365);
+        if (change >= MIN_AMOUNT) {
+            vm.prank(alice);
+            staking.deposit(change, 365);
+        } else {
+            // a single wei has nothing to leave: its lock alone is the checkpoint
+            if (first > 1) { vm.prank(alice); staking.withdraw(change < first ? change : first - 1); }
+            vm.prank(alice);
+            staking.lock(365);
+        }
         w = _word(alice, OFF_BE);
         a0 = staking.accRewardPerShare();
         vm.warp(t0 + dt1 + dt2);
@@ -335,17 +405,17 @@ contract DebtRoundsUpTest is Base {
         assertEq(paid + 1, (w * a1) / WAD - (w * a0) / WAD, "I7: the round-up is not the one wei a floored debt would have paid");
     }
 
-    /// The same window over every weight (one wei to a million tokens on each deposit) and every
+    /// The same window over every weight (one wei to a million tokens, before and in the change) and every
     /// window length up to 180 days on each side of the checkpoint: the claim pays
     /// floor(w·A1) − ceil(w·A0), never the floor-to-floor difference.
     function testFuzz_I7_theWindowAfterACheckpointPaysTheFloorMinusTheCeiling(
         uint256 first,
-        uint256 topUp,
+        uint256 change,
         uint256 dt1,
         uint256 dt2
     ) public {
         (uint256 paid, uint256 w, uint256 a0, uint256 a1) = _windowAfterCheckpoint(
-            bound(first, 1, 1_000_000e18), bound(topUp, 1, 1_000_000e18), bound(dt1, 1, 180 days), bound(dt2, 1, 180 days)
+            bound(first, 1, 1_000_000e18), bound(change, 1, 1_000_000e18), bound(dt1, 1, 180 days), bound(dt2, 1, 180 days)
         );
         assertEq(paid, _floorMinusCeil(w, a0, a1), "I7: the window did not pay floor(w*A1) - ceil(w*A0)");
     }

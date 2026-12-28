@@ -115,13 +115,17 @@ contract Emission135MEdgesTest is Base {
         staking.deposit(10_000e18, 2556);
     }
     function test_E135_OneWeiOfWeight_IsPaidTheScheduleTimesOneOverMinWeight() public {
+        // one wei is what an exit leaves: the reserve is empty until day 90, the window is days 90 to 120
+        vm.prank(alice); staking.deposit(MIN_W, 90);
+        uint256 t0 = START + 90 days;
+        vm.warp(t0); vm.roll(vm.getBlockNumber() + 11);
+        vm.startPrank(alice); staking.withdraw(MIN_W - 1); staking.lock(2555); vm.stopPrank();
         vm.prank(admin); staking.fundEmission(TOTAL);
-        vm.prank(alice); staking.deposit(1, 2555);
         uint256 w = staking.totalBoostedEffective();
-        assertLt(w, MIN_W, "fixture: below the mark");
-        vm.warp(START + 30 days);
+        assertEq(w, 2, "setup: one wei at 2.75x, floored");
+        vm.warp(t0 + 30 days);
         vm.prank(alice); staking.claimRewards();
-        assertEq(staking.totalRewardDistributed(), _oracle(START + 30 days) * w / MIN_W, "the damping");
+        assertEq(staking.totalRewardDistributed(), (_oracle(t0 + 30 days) - _oracle(t0)) * w / MIN_W, "the damping");
     }
     function test_E135_ExactlyMinEmissionWeight_IsPaidTheWholeWindow() public {
         vm.prank(admin); staking.fundEmission(TOTAL);
@@ -175,7 +179,9 @@ contract Emission135MEdgesTest is Base {
             if (act == 0) {
                 uint256 maxD = staking.maxLockDaysAvailable();
                 if (maxD >= 90) {
-                    uint256 amt = (r >> 16) % 3 == 0 ? 1 + (r >> 24) % MIN_W : 1 + (r >> 24) % 2_000_000e18;
+                    vm.prank(u); vm.expectRevert(BlazePhoenixStaking.Staking__BelowMinimum.selector);
+                    staking.deposit((r >> 24) % MIN_W, 90);
+                    uint256 amt = MIN_W + (r >> 24) % ((r >> 16) % 3 == 0 ? MIN_W : 2_000_000e18);
                     vm.prank(u); try staking.deposit(amt, 90 + (r >> 128) % (maxD - 89)) {} catch {}
                 }
             } else if (act == 1) {
@@ -183,7 +189,11 @@ contract Emission135MEdgesTest is Base {
                 if (maxD >= 90) { vm.prank(u); try staking.lock(90 + (r >> 32) % (maxD - 89)) {} catch {} }
             } else if (act == 2) {
                 uint256 st = _staked(u);
-                if (st > 0) { vm.prank(u); try staking.withdraw(1 + (r >> 40) % st) {} catch {} }
+                // two exits in three leave dust (under MIN_EMISSION_WEIGHT): no deposit is that small
+                if (st > 0) {
+                    uint256 out = (r >> 16) % 3 != 0 && st > MIN_W ? st - 1 - (r >> 40) % (MIN_W - 1) : 1 + (r >> 40) % st;
+                    vm.prank(u); try staking.withdraw(out) {} catch {}
+                }
             } else if (act == 3) {
                 vm.prank(u); try staking.claimRewards() {} catch {}
             } else if (act == 4 && funded < TOTAL) {

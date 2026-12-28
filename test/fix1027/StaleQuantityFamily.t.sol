@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 interface IEquitySync {
     function syncEquity(address user_) external;
@@ -37,7 +38,7 @@ contract StaleQuantityFamilyTest is Base {
     }
 
     function _steal(uint256 x) internal {
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - x);
+        Pot.lose(staking, x);
     }
 
     function _emgExit(address u) internal returns (uint256 got) {
@@ -93,7 +94,7 @@ contract StaleQuantityFamilyTest is Base {
         aPct = bound(aPct, 10, 100);
         cPct = bound(cPct, 10, 100);
         _staleBook(dt, aPct, cPct);
-        _steal(token.balanceOf(address(staking)) * stealPct / 100);
+        _steal(Pot.held(staking) * stealPct / 100);
         vm.prank(keeper);
         staking.tripBreaker();
         _trySync();
@@ -102,7 +103,7 @@ contract StaleQuantityFamilyTest is Base {
         uint256[3] memory eq;
         uint256 sum;
         for (uint256 i; i < 3; ++i) { eq[i] = _trueEq(who[i]); sum += eq[i]; }
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         assertLt(pot, sum, "the haircut must engage");
 
         uint8[3][6] memory orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
@@ -119,7 +120,7 @@ contract StaleQuantityFamilyTest is Base {
 
     function test_P1_EMG_haircut_waits_for_a_fresh_book() public {
         _staleBook(3 * 365 days, 100, 60);
-        _steal(token.balanceOf(address(staking)) / 2);
+        _steal(Pot.held(staking) / 2);
         vm.prank(keeper);
         staking.tripBreaker();
 
@@ -128,7 +129,7 @@ contract StaleQuantityFamilyTest is Base {
         staking.emergencyWithdraw();
 
         assertTrue(_trySync(), "the sync door must exist");
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         uint256 sum = _trueEq(alice) + _trueEq(bob) + _trueEq(carol);
         uint256 eqB = _trueEq(bob);
         assertApproxEqAbs(_emgExit(bob), eqB * pot / sum, 1e11, "bob after the sync");
@@ -139,12 +140,15 @@ contract StaleQuantityFamilyTest is Base {
     function test_P1_EMG_haircut_threshold_is_the_dust() public {
         _stake(alice, S, 90);
         _stake(bob, S, 90);
-        _stake(carol, 10e18, 90);
+        _stake(carol, 10_000e18, 90);
         vm.roll(block.number + 11);
-        vm.prank(carol);
-        staking.borrow(1e18);
+        vm.startPrank(carol);
+        staking.borrow(1_000e18);
+        staking.repay(999e18);
+        vm.stopPrank();
+        assertEq(staking.totalDebt(), 1e18, "setup: one token of debt is left");
         vm.warp(block.timestamp + 1 hours);
-        _steal(token.balanceOf(address(staking)) / 2);
+        _steal(Pot.held(staking) / 2);
         vm.prank(keeper);
         staking.tripBreaker();
         uint256 u = uint256(vm.load(address(staking), bytes32(uint256(18))))
@@ -157,7 +161,7 @@ contract StaleQuantityFamilyTest is Base {
         staking.emergencyWithdraw();
 
         IEquitySync(address(staking)).syncEquity(carol);
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         uint256 sum = _trueEq(alice) + _trueEq(bob) + _trueEq(carol);
         uint256 eqB = _trueEq(bob);
         assertApproxEqAbs(_emgExit(bob), eqB * pot / sum, 1e11, "bob after the sync");
@@ -173,7 +177,7 @@ contract StaleQuantityFamilyTest is Base {
 
     function test_P1_META_attribution_overshoot_refuses_the_haircut() public {
         _staleBook(0, 100, 60);   // nothing accrued: U == 0
-        _steal(token.balanceOf(address(staking)) / 2);
+        _steal(Pot.held(staking) / 2);
         vm.prank(keeper);
         staking.tripBreaker();
         uint256 g = uint256(vm.load(address(staking), bytes32(uint256(18))));   // totalInterestAccruedGlobal
@@ -191,7 +195,7 @@ contract StaleQuantityFamilyTest is Base {
 
     function test_P1_SYNC_refreshes_equity_and_leaves_the_weights() public {
         _staleBook(365 days, 100, 60);
-        _steal(token.balanceOf(address(staking)) / 2);
+        _steal(Pot.held(staking) / 2);
         vm.prank(keeper);
         staking.tripBreaker();
         uint256 eqA = _trueEq(alice);
@@ -457,8 +461,9 @@ contract StaleQuantityFamilyTest is Base {
     }
 }
 
-/// @dev MockERC20's storage layout plus a skim: a transfer to `skimTo` takes `skim` more from the
-///      sender than it delivers (burnt). Etched over the suite's token by the _payAtPar tests.
+/// @dev MockERC20's storage layout plus a skim: a transfer to `skimTo`, by either ERC-20 door (the
+///      staking pays from its cells with transferFrom), takes `skim` more from the sender than it
+///      delivers (burnt). Etched over the suite's token by the _payAtPar tests.
 contract SkimToken {
     string public name; string public symbol; uint8 public decimals;
     uint256 public totalSupply;
@@ -475,9 +480,10 @@ contract SkimToken {
         balanceOf[msg.sender] -= take; balanceOf[to] += a; totalSupply -= take - a; return true;
     }
     function transferFrom(address f, address to, uint256 a) external returns (bool) {
-        require(balanceOf[f] >= a, "bal");
+        uint256 take = to == skimTo ? a + skim : a;
+        require(balanceOf[f] >= take, "bal");
         uint256 al = allowance[f][msg.sender];
         if (al != type(uint256).max) { require(al >= a, "allow"); allowance[f][msg.sender] = al - a; }
-        balanceOf[f] -= a; balanceOf[to] += a; return true;
+        balanceOf[f] -= take; balanceOf[to] += a; totalSupply -= take - a; return true;
     }
 }
