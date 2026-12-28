@@ -27,8 +27,12 @@ pragma solidity 0.8.28;
 // the others, the guardian, the second wallet and whoever stakes, may be contracts.
 //
 // A CUT DEPLOY COSTS GAS AND NOTHING ELSE. It signs five: the custody library, unless somebody already deployed it,
-// the staking, and three grantRole. If ReadBack, with a total of 0, says that a role is missing, or anything else
-// but NOT CONFIRMED, leave that contract empty for good and run Deploy again: it creates another one.
+// the staking, and three grantRole. Wait until none of that wallet's transactions is pending, and run ReadBack with a
+// total of 0. NOT CONFIRMED means the contract is complete. Any other stop is not yet a verdict on it: a node that does
+// not answer, or a wrong address among the parameters, stops ReadBack too. Compare STAKING_ADDRESS with the one Deploy
+// printed, and the others with the ones you chose, and run it again, on another node if need be. Only if it still says
+// that a role is missing, or that the contract holds another value, leave that contract empty for good and run Deploy
+// again: it creates another one. If it says that another contract was already paid, do what that message says.
 //
 // A CUT FUNDTRANCHE LOSES NOTHING. It signs approve and fundEmission. Between the two the BZPX is still in the
 // wallet, and only that wallet can use the approval. If ReadBack passes, the tranche is in. If only
@@ -64,10 +68,10 @@ pragma solidity 0.8.28;
 // says. A node with no answer about a contract says the same as one asked about an empty address. The three steps
 // look through every contract launcher() ever created and stop if another one holds a tranche, as far as the node says.
 //
-// IF THE FIRST KEY IS LOST with launched() empty, run ReadBack with a total of 0. If it ends in NOT CONFIRMED, that
-// contract is whole, and somebody may already have staked in it: keep launcher() as it is and go on from step 3. No
-// step up to 6 needs the first key. If it ends in anything else, or step 4 or 5 fails, leave that contract empty for
-// good, write another wallet in launcher() and run Deploy with it.
+// IF THE FIRST KEY IS LOST with launched() empty, run ReadBack with a total of 0 and read it as after a cut Deploy,
+// above. If it ends in NOT CONFIRMED, that contract is whole, and somebody may already have staked in it: keep
+// launcher() as it is and go on from step 3. No step up to 6 needs the first key. Only if the contract is shown to be
+// incomplete, or step 4 or 5 fails, leave it empty for good, write another wallet in launcher() and run Deploy with it.
 // With launched() written, ADMIN_ADDRESS signs the tranches, the first one too. It does not see a payment launcher() signed
 // before, which may still enter, so it first takes that wallet's role away, and then the payment reverts:
 //   cast send --interactive --rpc-url "$RPC_URL" "$STAKING_ADDRESS" "revokeRole(bytes32,address)" "$(cast keccak ADMIN_ROLE)" <launcher()>
