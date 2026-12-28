@@ -28,6 +28,7 @@ pragma solidity 0.8.28;
 
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract AtqEmissionCurveTest is Base {
     uint256 internal constant HP     = 2 * 365 days;   // one bonus period
@@ -154,7 +155,7 @@ contract AtqEmissionCurveTest is Base {
         uint256 head, uint256 stake, uint256[12] memory gaps
     ) public {
         head  = bound(head, 0, 3 * 365 days);            // the head reaches past the first turn
-        stake = bound(stake, 10_000e18, 30_000_000e18);
+        stake = bound(stake, 10_000e18, 15_000_000e18);
         // the longest lock that still fits: 2555 days to the end of year 1, then the whole days left
         uint256 lockDays = (LEN - head) / 1 days;
         if (lockDays > 2555) lockDays = 2555;
@@ -194,12 +195,12 @@ contract AtqEmissionCurveTest is Base {
         assertGe(swept + headSlack, headNominal, "the emission nobody earned did not reach the treasury");
         assertLe(paid + swept, ALL, "more than 135M left the contract");
         // what stays behind is floor dust only: one floor per update step, one per settle
-        assertLe(token.balanceOf(address(staking)), steps * (weight / 1e18 + 2), "value stranded in the contract");
+        assertLe(Pot.held(staking), steps * (weight / 1e18 + 2), "value stranded in the contract");
     }
 
     // ── 4. splitting a window never pays more ──────────────────────────────────────────────────
     function testFuzz_AtqSplittingAWindowNeverPaysMore(uint256 stake, uint256 span, uint8 cuts) public {
-        stake = bound(stake, 10_000e18, 30_000_000e18);
+        stake = bound(stake, 10_000e18, 15_000_000e18);
         span  = bound(span, 1 days, 4 * 365 days);
         uint256 n = bound(cuts, 2, 24);
         vm.prank(admin);
@@ -232,17 +233,19 @@ contract AtqEmissionCurveTest is Base {
     // ── 5. the lock gates against the programme end ────────────────────────────────────────────
     function test_AtqLockGates_AtTheirExactSeconds() public {
         vm.prank(admin);
-        staking.fundEmission(1_000_000e18);
+        staking.fundEmission(135_000_000e18);
+        // a first day with nobody staked: these weights take the whole schedule, so that day is what is left to sweep
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockTooShort.selector);
-        staking.deposit(1e18, 89);
+        staking.deposit(1_000e18, 89);
         vm.prank(alice);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockTooLong.selector);
-        staking.deposit(1e18, 2556);
+        staking.deposit(1_000e18, 2556);
         vm.prank(alice);
-        staking.deposit(1e18, 2555);
+        staking.deposit(1_000e18, 2555);
         vm.prank(bob);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.roll(vm.getBlockNumber() + 11);
 
         // the last second a 90-day lock still fits, and the first it does not
@@ -250,16 +253,16 @@ contract AtqEmissionCurveTest is Base {
         assertEq(staking.maxLockDaysAvailable(), 90, "ninety days left");
         uint256 snap = vm.snapshot();
         vm.prank(carol);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.revertTo(snap);
         vm.prank(carol);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockExceedsEmissionEnd.selector);
-        staking.deposit(1e18, 91);
+        staking.deposit(1_000e18, 91);
         vm.warp(end - 90 days + 1);
         assertEq(staking.maxLockDaysAvailable(), 0, "eighty-nine days left: below MIN_LOCK_DAYS no lock fits");
         vm.prank(carol);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockExceedsEmissionEnd.selector);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.prank(bob);                                   // bob's 90 days have elapsed: a fresh lock is a longer one
         vm.expectRevert(BlazePhoenixStaking.Staking__LockExceedsEmissionEnd.selector);
         staking.lock(90);
@@ -269,20 +272,22 @@ contract AtqEmissionCurveTest is Base {
         assertEq(staking.maxLockDaysAvailable(), 0, "less than a day left");
         vm.prank(carol);
         vm.expectRevert(BlazePhoenixStaking.Staking__LockExceedsEmissionEnd.selector);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.prank(admin);
         vm.expectRevert(BlazePhoenixStaking.Staking__EmissionNotEnded.selector);
         staking.sweepUndistributedEmission();
         vm.warp(end);
         vm.prank(carol);
         vm.expectRevert(BlazePhoenixStaking.Staking__EmissionEnded.selector);
-        staking.deposit(1e18, 90);
+        staking.deposit(1_000e18, 90);
         vm.prank(bob);
         vm.expectRevert(BlazePhoenixStaking.Staking__EmissionEnded.selector);
         staking.lock(90);
         uint256 t = token.balanceOf(treasury);
+        bool swept;
         vm.prank(admin);
-        staking.sweepUndistributedEmission();            // open from the end's own second
+        try staking.sweepUndistributedEmission() { swept = true; } catch {}
+        assertTrue(swept, "the sweep is open from the end's own second");
         assertGt(token.balanceOf(treasury), t, "the sweep moved nothing");
     }
 }

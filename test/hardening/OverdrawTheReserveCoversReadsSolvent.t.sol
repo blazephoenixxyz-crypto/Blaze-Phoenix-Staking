@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice AN OVERDRAW THE RESERVE COVERS READS SOLVENT.
 ///
@@ -158,11 +159,12 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
     /// whatever `totalStaked` is: the read is the balance on the covered side, and the
     /// uncovered part on the short side.
     /// Oracle: the token balance.
-    /// Gamut: an overdraw of 1 wei and of 2 wei; a deposit of 1 wei, of one wei past the dust,
-    /// and of a whole stake.
+    /// Gamut: an overdraw of 1 wei and of 2 wei; an arriving stake of 1 wei and of one wei
+    /// past the dust (the minimum deposit, withdrawn down to it once its lock lapses), of the
+    /// minimum deposit, and of a whole stake.
     function test_OVERDRAWREAD_aStakeArrivingOnAnOpenOverdrawLeavesTheReadOnTheReserve() public {
-        uint256[2] memory seeds = [uint256(1), 6];
-        uint256[3] memory arriving = [uint256(1), DUST + 1, STAKE];
+        uint256[2] memory seeds = [uint256(1), 0];
+        uint256[4] memory arriving = [uint256(1), DUST + 1, 1_000e18, STAKE];
         for (uint256 s; s < seeds.length; ++s) {
             uint256 book = vm.snapshotState();
             uint256 overdraw = _roundingOverdraw(seeds[s]);
@@ -171,11 +173,17 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
             for (uint256 i; i < arriving.length; ++i) {
                 uint256 snap = vm.snapshotState();
                 vm.prank(alice);
-                staking.deposit(arriving[i], 90);
+                staking.deposit(arriving[i] < 1_000e18 ? 1_000e18 : arriving[i], 90);
+                if (arriving[i] < 1_000e18) {
+                    vm.warp(vm.getBlockTimestamp() + 90 days);
+                    vm.roll(vm.getBlockNumber() + 11);
+                    vm.prank(alice);
+                    staking.withdraw(1_000e18 - arriving[i]);
+                }
                 assertEq(staking.totalStaked(), arriving[i], "setup: the book holds the arriving stake");
                 assertEq(staking.stakedOverdraw(), overdraw, "setup: the overdraw persists");
                 assertEq(staking.totalBadDebt(), 0, "setup: no loss is recorded");
-                uint256 balance = token.balanceOf(address(staking));
+                uint256 balance = Pot.held(staking);
 
                 // Covered side: owed is the balance, to the wei (the two exact reads carry the test).
                 BlazePhoenixStaking.SolvencyReport memory r = staking.solvency();
@@ -213,7 +221,7 @@ contract OverdrawTheReserveCoversReadsSolventTest is Base {
         vm.roll(vm.getBlockNumber() + 11);
         for (uint256 i; i < who.length; ++i) {
             vm.prank(who[i]);
-            staking.borrow(123_456_789_123_456_789_123 * (i + 1) + seed * 1_000_003 + i * 17);
+            staking.borrow(1_234_567_891_234_567_891_234 * (i + 1) + seed * 1_000_003 + i * 17);
         }
         vm.roll(vm.getBlockNumber() + 11);
         vm.warp(vm.getBlockTimestamp() + 91 days + seed * 3_601);

@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice Axis E (event payloads). Every event of BlazePhoenixStaking, at every emit site, driven
 ///         through the real entry point and checked with
@@ -69,7 +70,7 @@ contract EventPayloadsTest is Base {
     }
 
     function _steal(uint256 x) internal {
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - x);
+        Pot.lose(staking, x);
     }
 
     /// boost(d) = 10000 + 750·d/365 + 250·d²/365²  [bps], each term floored (src line 162).
@@ -210,7 +211,7 @@ contract EventPayloadsTest is Base {
         _steal(1_000e18);
         vm.prank(carol);
         staking.tripBreaker();
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         uint256 tpe = staking.totalPositiveEquity();
         assertLt(pot, tpe, "setup: haircut must engage");
         // eCorr = tpe − tracked + payout = tpe (alice untouched since her deposit, no debt).
@@ -225,26 +226,26 @@ contract EventPayloadsTest is Base {
         _expect();
         emit BlazePhoenixStaking.LockSet(alice, 365, T + 365 days, _boost(365));
         _expect();
-        emit BlazePhoenixStaking.Deposited(alice, 100e18, 100e18);
-        _stake(alice, 100e18, 365);
+        emit BlazePhoenixStaking.Deposited(alice, 1_000e18, 1_000e18);
+        _stake(alice, 1_000e18, 365);
     }
 
     // ── LockSet (698) + Deposited (703): top-up inherits the longer lock ──────────────────
     function test_E_LockSet_and_Deposited_topup_inherits_lock() public {
-        _stake(alice, 100e18, 365);
+        _stake(alice, 2_000e18, 365);
         uint256 unlock = T + 365 days;
         _warp(10 days + 5 hours);
         uint256 rem = (unlock - T) / 1 days;      // 354
         _expect();
         emit BlazePhoenixStaking.LockSet(alice, rem, unlock, _boost(rem));
         _expect();
-        emit BlazePhoenixStaking.Deposited(alice, 50e18, 150e18);
-        _stake(alice, 50e18, 90);
+        emit BlazePhoenixStaking.Deposited(alice, 1_000e18, 3_000e18);
+        _stake(alice, 1_000e18, 90);
     }
 
     // ── LockSet (869) ───────────────────────────────────────────────────────────────────────
     function test_E_LockSet_lock_extension() public {
-        _stake(alice, 100e18, 90);
+        _stake(alice, 1_000e18, 90);
         _roll(11);
         _warp(1 days);
         _expect();
@@ -311,15 +312,15 @@ contract EventPayloadsTest is Base {
 
     // ── LockExpired (1592) + Withdrawn (804) ────────────────────────────────────────────────
     function test_E_LockExpired_and_Withdrawn() public {
-        _stake(alice, 100e18, 90);
+        _stake(alice, 1_000e18, 90);
         _warp(91 days);
         _roll(11);
         _expect();
         emit BlazePhoenixStaking.LockExpired(alice);
         _expect();
-        emit BlazePhoenixStaking.Withdrawn(alice, 40e18, 0, 0, 40e18);
+        emit BlazePhoenixStaking.Withdrawn(alice, 400e18, 0, 0, 400e18);
         vm.prank(alice);
-        staking.withdraw(40e18);
+        staking.withdraw(400e18);
     }
 
     // ── InterestAccrued (1507) ──────────────────────────────────────────────────────────────
@@ -449,7 +450,7 @@ contract EventPayloadsTest is Base {
     }
 
     function test_E_Liquidated_and_MaintenanceSwept_via_sweep() public {
-        _stake(bob, 100e18, 90);                   // carrier position; deposit is closed after the warp
+        _stake(bob, 1_000e18, 90);                  // carrier position; deposit is closed after the warp
         _underwater(alice, 0);
         Liq memory l = _liqOracle(alice);
         assertGt(l.bonus, 0, "regime: positive surplus");
@@ -499,6 +500,6 @@ contract EventPayloadsTest is Base {
         uint256 tracked = (uint256(10_000e18) * _boost(90)) / 10_000;
         _expect();
         emit BlazePhoenixStaking.LockSwept(bob, alice, tracked - 10_000e18, tracked - 10_000e18);
-        _stake(bob, 100e18, 90);                   // carries the locker window; cursor 0 -> alice
+        _stake(bob, 1_000e18, 90);                  // carries the locker window; cursor 0 -> alice
     }
 }

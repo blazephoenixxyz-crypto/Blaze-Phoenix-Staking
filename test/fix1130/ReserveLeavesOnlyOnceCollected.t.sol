@@ -52,12 +52,12 @@ contract ReserveLeavesOnlyOnceCollectedTest is Base {
 
     function _borrowerBook() internal {
         vm.prank(bob);
-        staking.deposit(1000e18, 90);
+        staking.deposit(2_000e18, 90);
         vm.prank(alice);
-        staking.deposit(1000e18, 90);
+        staking.deposit(2_000e18, 90);
         vm.roll(block.number + 11);
         vm.prank(alice);
-        staking.borrow(500e18);
+        staking.borrow(1_000e18);
     }
 
     function test_ReserveWithdrawnBeforeTheLossIsBookedNeverRaisesBadDebt() public {
@@ -120,18 +120,18 @@ contract ReserveLeavesOnlyOnceCollectedTest is Base {
     function test_TwelveBorrowersOneSweep_HoldbackIsTheUnchargedInterest() public {
         uint256 n = 12;
         vm.prank(bob);
-        staking.deposit(1000e18, 90);
+        staking.deposit(4_000e18, 90);
         address[] memory ws = new address[](n);
         for (uint256 i = 0; i < n; i++) {
             ws[i] = address(uint160(0xB0B000 + i));
             _fund(ws[i]);
             vm.prank(ws[i]);
-            staking.deposit(1000e18, 730);
+            staking.deposit(4_000e18, 730);
         }
         vm.roll(block.number + 11);
         for (uint256 i = 0; i < n; i++) {
             vm.prank(ws[i]);
-            staking.borrow(300e18);
+            staking.borrow(1_200e18);
         }
         _advance(365 days, 30);
         for (uint256 i = 0; i < n; i++) {
@@ -158,29 +158,29 @@ contract ReserveLeavesOnlyOnceCollectedTest is Base {
         public
     {
         warp = bound(warp, 1 days, 120 * 365 days);
-        borrowPct = bound(borrowPct, 1, 50);
+        borrowPct = bound(borrowPct, 1, 50); // of 100,000: the smallest loan is the 1,000 minimum
         n = bound(n, 1, 12);
-        askPct = bound(askPct, 0, 100); // 0: 1 wei, 100: everything, else askPct tokens
+        askPct = bound(askPct, 0, 100); // 0: 1 wei, 100: everything, else askPct hundred tokens
         vm.prank(bob);
-        staking.deposit(1000e18, 90);
+        staking.deposit(100_000e18, 90);
         address[] memory ws = new address[](n);
         for (uint256 i = 0; i < n; i++) {
             ws[i] = address(uint160(0xB0B000 + i));
             _fund(ws[i]);
             vm.prank(ws[i]);
-            staking.deposit(1000e18, 90);
+            staking.deposit(100_000e18, 90);
         }
         vm.roll(block.number + 11);
         for (uint256 i = 0; i < n; i++) {
             vm.prank(ws[i]);
-            staking.borrow(1000e18 * borrowPct / 100);
+            staking.borrow(100_000e18 * borrowPct / 100);
         }
         _advance(warp, 100);
         uint256 snap = vm.snapshotState();
 
         // No touch before the withdrawal: any user call runs the maintenance sweep and books the
         // loss, which is the world the admin call must not get ahead of.
-        uint256 ask = askPct == 0 ? 1 : askPct == 100 ? type(uint256).max : askPct * 1e18;
+        uint256 ask = askPct == 0 ? 1 : askPct == 100 ? type(uint256).max : askPct * 100e18;
         vm.prank(admin);
         try staking.withdrawReserve(ask) {} catch (bytes memory err) {
             // a book already in breach refuses the withdrawal: then world A is world B

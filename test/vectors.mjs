@@ -8,7 +8,7 @@
 //  collision, signature replay) are recorded as inapplicable rather than silently skipped.
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY, MAX_UINT = (1n << 256n) - 1n;
@@ -31,7 +31,7 @@ async function world({ token = 'Token' } = {}) {
   const users = [];
   for (let i = 0; i < 6; i++) users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   const tk = await chain.deploy(art[token], admin);
-  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex]);
+  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, ...users]) {
     await tk.send(admin, 'mint', [u.hex, E18(500_000_000)]);
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
@@ -77,7 +77,14 @@ console.log('\n── V2 :: first-depositor and dust-weight inflation ───�
 {
   const w = await world();
   const { chain, staking, users } = w;
-  await staking.send(users[0], 'deposit', [1n, 2555]);              // 1 wei, maximum lock
+  // 1 wei at the maximum lock: the minimum goes in, all but 1 wei comes out once the
+  // lock lapsed, and `lock` arms the longest commitment on what is left.
+  const seedIn = await staking.send(users[0], 'deposit', [E18(1_000), 90]);
+  chain.warp(91n * DAY); chain.mine(11);
+  const seedOut = await staking.send(users[0], 'withdraw', [E18(1_000) - 1n]);
+  const seedLock = await staking.send(users[0], 'lock', [2555n]);
+  check(seedIn.ok && seedOut.ok && seedLock.ok && BigInt((await staking.call('getUserInfo', [users[0].hex]))[0]) === 1n,
+        'V2: setup, a 1-wei stake holds a maximal lock', `${seedIn.revert} / ${seedOut.revert} / ${seedLock.revert}`);
   chain.warp(30n * DAY); chain.mine(11);
   const maxNow = BigInt(await staking.call('maxLockDaysAvailable'));   // window has shrunk by 30d
   const dep = await staking.send(users[1], 'deposit', [E18(10_000_000), maxNow]);
@@ -133,7 +140,7 @@ console.log('\n── V4 :: hiding behind a crowded borrower registry ───�
 {
   const w = await world();
   const { chain, staking, users } = w;
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   for (let i = 1; i <= 4; i++) {
     await staking.send(users[i], 'deposit', [E18(10_000_000), 365]); chain.mine(11);
     const inf = await staking.call('getUserInfo', [users[i].hex]);
@@ -224,7 +231,7 @@ console.log('\n── V8 :: rounding always favours the protocol ─────
   const w = await world();
   const { chain, staking, users } = w;
   const odd = [1n, 3n, 7n, 999_999_999_999_999_999n];
-  for (let i = 0; i < 4; i++) await staking.send(users[i], 'deposit', [E18(1_000) + odd[i], 90 + i]);
+  for (let i = 0; i < 4; i++) await staking.send(users[i], 'deposit', [E18(3_000) + odd[i], 90 + i]);
   chain.mine(11);
   const inf = await staking.call('getUserInfo', [users[1].hex]);
   await staking.send(users[1], 'borrow', [BigInt(inf[3]) - 7n]);
@@ -246,7 +253,7 @@ console.log('\n── V9 :: atomic deposit → borrow → withdraw inside one bl
 {
   const w = await world();
   const { chain, staking, users } = w;
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   await staking.send(users[1], 'deposit', [E18(10_000_000), 90]);
   const b = await staking.send(users[1], 'borrow', [E18(1_000_000)]);
   const wd = await staking.send(users[1], 'withdraw', [E18(1)]);
@@ -289,11 +296,15 @@ console.log('\n── V11 :: dust debt to bloat the maintenance registry ──�
   const w = await world();
   const { chain, staking, users } = w;
   await staking.send(users[0], 'deposit', [E18(10_000_000), 365]);
+  let dust = true;
   for (let i = 1; i <= 4; i++) {
-    await staking.send(users[i], 'deposit', [E18(1_000), 90]); chain.mine(11);
-    await staking.send(users[i], 'borrow', [1n]);                 // 1 wei of debt each
+    await staking.send(users[i], 'deposit', [E18(2_000), 90]); chain.mine(11);
+    const b = await staking.send(users[i], 'borrow', [E18(1_000)]);
+    const p = await staking.send(users[i], 'repay', [E18(1_000) - 1n]);   // 1 wei of debt left
+    dust = dust && b.ok && p.ok && BigInt((await staking.call('getUserInfo', [users[i].hex]))[1]) === 1n;
   }
   const n = BigInt(await staking.call('activeBorrowerCount'));
+  check(dust && n === 4n, 'V11: setup, four borrowers of 1 wei each are registered', `${n} registered, dust=${dust}`);
   const budget = BigInt(await staking.call('maintenanceBudget'));
   console.log(`     ${n} dust borrowers registered; per-tx sweep budget ${budget} (hard cap 10)`);
   check(budget <= 10n, 'V11: the sweep budget stays hard-capped regardless of registry size',

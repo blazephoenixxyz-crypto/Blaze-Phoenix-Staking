@@ -27,10 +27,10 @@ contract GuardWatchersTest is Base {
     /// The constructor refuses a zero token or a zero treasury, with its own selector.
     function test_ConstructorRefusesZeroAddresses_WithItsSelector() public {
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(0), treasury);
+        new BlazePhoenixStaking(address(0), treasury, type(uint256).max);
 
         vm.expectRevert(BlazePhoenixStaking.Staking__ZeroAddress.selector);
-        new BlazePhoenixStaking(address(token), address(0));
+        new BlazePhoenixStaking(address(token), address(0), type(uint256).max);
     }
 
     /// A withdraw above the position's own stake is refused with its selector — not a panic.

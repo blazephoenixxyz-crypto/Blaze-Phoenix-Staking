@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {Base} from "../BlazePhoenixStaking.t.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {console} from "forge-std/Test.sol";
+import {Pot} from "../Pot.sol";
 
 /// @notice Emergency-exit and normal-exit review items. Each `test_<KEY>_...` asserts the correct
 ///         behaviour and was red before its fix; a `test_<KEY>_documents_...` test pins the current
@@ -23,7 +24,7 @@ contract EmergencyAndExitTest is Base {
 
     /// @dev Simulates a theft: removes `x` BZPX from the contract so the hard breach is real.
     function _steal(uint256 x) internal {
-        deal(address(token), address(staking), token.balanceOf(address(staking)) - x);
+        Pot.lose(staking, x);
     }
 
     function _emgExit(address u) internal returns (uint256 got) {
@@ -63,7 +64,7 @@ contract EmergencyAndExitTest is Base {
         staking.emergencyWithdraw();
         staking.syncEquity(alice);
 
-        uint256 pot = token.balanceOf(address(staking));
+        uint256 pot = Pot.held(staking);
         uint256 eqB = S;
         uint256 eqA = staking.totalStaked() - staking.totalDebt() - eqB;   // alice's true equity
         uint256 oracleA = eqA * pot / (eqA + eqB);

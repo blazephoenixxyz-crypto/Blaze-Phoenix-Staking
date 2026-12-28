@@ -90,8 +90,8 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
 - **`effectiveStakeOf` reads stored state.** It returns net stake as last written and does not
   project interest accrued since the position was last touched; `maxBorrowOf` is the projected
   limit that `borrow` accepts, and it reads 0 while `borrow` is closed (paused, in an
-  emergency, or under a hard breach). It does not model the maintenance sweep that `borrow`
-  runs first (`_autoMaintain`, LOSS-FIRST): when that sweep books another position's loss and
+  emergency, or under a hard breach) or the room is below the 1,000 BZPX a borrow must move. It
+  does not model the maintenance sweep that `borrow` runs first (`_autoMaintain`, LOSS-FIRST): when that sweep books another position's loss and
   leaves the book short, a `borrow` in the same block reverts with `Staking__InvariantBreached`
   although `maxBorrowOf` read a positive amount. `utilizationRate`, `currentInterestRateBps` and
   `getGlobalStats` read the book's totals the same way: as last written, without the interest
@@ -103,8 +103,8 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   reads, with no integral of the curve across the window. A book that transacts often follows the
   rate its falling stake raises; an idle one keeps its starting rate until the next transaction.
   A busy book is therefore charged slightly more, never more than the whole period at the final
-  rate. Measured with 9.9M BZPX borrowed against 21M staked, over one year: 331,650.00 BZPX of
-  interest with no transaction in between, 333,730.36 BZPX with one a day. Documented in
+  rate. Measured with 7.425M BZPX borrowed against 16M staked, over one year: 246,510.00 BZPX of
+  interest with no transaction in between, 247,521.02 BZPX with one a day. Documented in
   `docs/INVARIANTS_AND_TIME.md` (R1) and `test/fix1102/InterestStaleWeight.t.sol`.
 - **Emission a window does not release is not handed to later windows.** Each window releases
   only the delta of the emission curve over that window (`_windowReward`), damped while the boosted
@@ -119,9 +119,12 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
 
 ## Accepted and documented limits
 
-- **The guardian role is granted by hand after deployment.** The deploy script does not grant
-  `GUARDIAN_ROLE`; until the deployer does, `pause` and `declareEmergency` revert. Documented in
-  `script/Deploy.s.sol` (header).
+- **The constructor names no guardian.** Until an admin grants `GUARDIAN_ROLE`, `pause` and
+  `declareEmergency` revert for everybody. In `script/Deploy.s.sol`, `Deploy` grants it in the run
+  that creates the contract, and stops when `GUARDIAN_ADDRESS` is missing. That run is several
+  transactions and moves no BZPX: one cut before the grant leaves a contract with no guardian and
+  with no BZPX, and `FundTranche`, the step that pays, refuses a contract that lacks one of the
+  roles. Documented in `script/Deploy.s.sol` (header); tested in `test/DeploySteps.t.sol`.
 - **The token must be a standard ERC-20.** The design assumes no fee on transfer, no rebasing, no
   receiver blacklist and no transfer pause; a fee-on-transfer token is rejected by the
   conservation guard. Reports that rely on a token breaking these assumptions are outside the
@@ -164,9 +167,9 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   transaction reaches it: its own, or the borrower sweep that every transaction carries. Its own
   settle pays the live weight and returns the stale excess to `rewardReserve`; until the resync,
   debt-free positions share each window with the stale weight and are paid slightly less.
-  Measured over one year with an idle 20M position at 9.9M of debt beside a 1M debt-free position:
-  the debt-free position collects 2,094,594.59 BZPX of emission when nothing else transacts and
-  2,126,576.67 BZPX when it claims daily. Documented in `src/BlazePhoenixStaking.sol`
+  Measured over one year with an idle 15M position at 7.425M of debt beside a 1M debt-free position:
+  the debt-free position collects 2,711,370.26 BZPX of emission when nothing else transacts and
+  2,751,090.27 BZPX when it claims daily. Documented in `src/BlazePhoenixStaking.sol`
   (`_autoMaintain`, `_atLiveWeight`) and `test/fix1102/InterestStaleWeight.t.sol`.
 - **Bit 4 of `auditInvariants` is an upper bound, not an equality.** A position's weight keeps
   the equity of its last resync, while interest is debited from `totalStaked` as it accrues, so
@@ -233,19 +236,83 @@ rules, scope and awards are in [`SECURITY.md`](../SECURITY.md) and at
   The runtime grows by 22 bytes. No form that reads the same answer costs less.
   Documented in `src/BlazePhoenixStaking.sol` (`_owed`) and
   `test/hardening/OverdrawTheReserveCoversReadsSolvent.t.sol`.
-- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse only a zero amount, and a
+- **One wei of debt registers a borrower.** `deposit` and `borrow` refuse less than 1,000 BZPX, but a
   partial `repay` can leave one wei of debt, so a wallet can hold a position in the borrower
   registry with dust. The rotating borrower window then has more entries to pass before it returns
   to a given borrower. What dust can cost others is bounded by the window budget, not by the
   registry: the budget grows by one entry per 50 registered and stops at 10, so a registry past
-  450 entries adds no work to any transaction, and every transaction still completes. Reaching
-  that point takes one deposit and one borrow per wallet, paid in gas by the wallet that opens
-  it, and `liquidate` stays open to anyone, so the window is never the only path to an
-  underwater borrower. A minimum amount anchored to capital does not change that cost: the stake
-  that earns one wei per second on a book weighing the whole programme is
-  `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9 BZPX, and a floor on the borrow
-  amount alone is undone by a partial repay. Documented in
+  450 entries adds no work to any transaction, and every transaction still completes. Each entry
+  takes a stake of at least 2,000 BZPX when it borrows (a borrow moves at least 1,000 and at most
+  half of a stake without debt), `withdraw` refuses that stake while the wei is owed, and
+  `liquidate` stays open to anyone, so the window is never the only path to an underwater borrower.
+  A minimum anchored to emission instead would not bind: the stake that earns one wei per second on
+  a book weighing the whole programme is `TOTAL_REWARDS / INITIAL_REWARD_PER_SEC` wei, below 1e-9
+  BZPX. Documented in
   `test/hardening/DustBorrowerRegistry.t.sol`.
+- **A deposit, a top-up or a borrow moves at least 1,000 BZPX; `repay` and `withdraw` take any amount
+  above zero.** With less than 2,000 BZPX of stake a wallet cannot borrow: the least a borrow moves is
+  1,000 and the LTV limit is 50 %. With a debt already open the smallest stake that can borrow again
+  is 2,000 BZPX plus three times the debt. Near the limit of 15,000,000 BZPX per wallet, a distance
+  below 1,000 cannot be used: a deposit of that distance is refused with `Staking__BelowMinimum` and
+  one of 1,000 with `Staking__CapExceeded`, although `remainingStakeCapacity` publishes the distance as
+  it is. `maxBorrowOf` publishes a room below 1,000 as 0. It rounds the room under the 75 % ceiling
+  down, and `borrow` floors the ratio it compares, so in the last few wei `borrow` may accept slightly
+  more than `maxBorrowOf` publishes, never less. A borrower with less than 1,000 BZPX free uses
+  `repay`: while the debt is at most the stake plus the amount paid, it raises `healthFactor` at least
+  as much as the same amount of stake would. The minimum bounds the call and not the balance: a partial
+  `withdraw`, interest or a liquidation can leave a stake below it, and that stake can still be
+  withdrawn. Documented in `src/BlazePhoenixStaking.sol` (`MIN_ACTION_AMOUNT`),
+  `test/fix1125/MinimumActionAmount.t.sol` and `test/attack/MinimumActionAttack.t.sol`.
+- **BZPX sent straight to the staking address is lost to the protocol.** The tokens live in the
+  custody cells, and `backing()` counts the live cells only. A plain ERC-20 `transfer` to the
+  staking address raises neither `backing()` nor `owed()`, covers no loss, and no door moves it
+  afterwards: there is no rescue function, by design. Nobody else's position changes. To cover a
+  recorded loss use `absorbBadDebt`; to fund the programme use `fundEmission`. A plain transfer to
+  a live cell does count as backing, up to the token's wallet cap. Documented in
+  `test/livetoken/RawTransfers.t.sol`.
+- **What a holder-reward tracker pays to a cell belongs to nobody.** Cells opened while a tracker is
+  on are born renounced and are paid nothing. If the token switches a tracker on after the cells are
+  open, it may pay them until somebody renounces for them. A payment that lands inside a staking
+  transaction is set aside in `excess`, to the wei: the transaction settles as it would without it,
+  exits included, and nobody is credited. Those tokens stay in the cell for good: there is no
+  rescue function, by design. A payment that lands between staking transactions counts as backing,
+  like any plain transfer to a live cell, and is credited to nobody either. Anyone can call
+  `renounceHolderRewards()` on each open cell, once, and the tracker stops paying it; what the
+  tracker already owes that cell can still arrive. Tested in
+  `test/livetoken/ForeignWindow.t.sol`, `test/livetoken/CellCustody.t.sol` and, against the live
+  token, `test/fork/BzpxLiveToken.fork.t.sol`.
+- **Custody trusts the token to report a transfer truthfully, and to move it before it calls out.**
+  Money that arrives while a transfer runs is told apart from the transfer by the balances around
+  it. A token that returned `true` and moved nothing would leave the amount in `excess`. A token that
+  ran foreign code before moving the balance could have a deposit refused. A fee on transfer is
+  refused, unless something else paid it in the same transaction. The live BZPX moves the balance
+  first and takes no fee.
+- **A loan nobody touches for decades can close `withdraw` until somebody pays the loss or trips the
+  breaker.** Interest keeps growing on a position left alone, and long after the eight years of the
+  programme its debt can outgrow its stake. The earliest case found is 19.12 years after launch, with
+  the whole programme paid: two loans of 7,500,000 BZPX on stakes of 15,000,000, taken at their
+  ceiling on the first day, and one visit a month until 94.4 % of all the stake is lent. After 30 more
+  days in which nobody calls the contract, settling the two loans books 19,762.14 BZPX more than the
+  protocol reserve holds, and `withdraw` refuses with `Staking__InvariantBreached`, also to positions
+  without debt. 29 days leave no loss, and with one visit a day both loans are closed in time. Two
+  calls that need no role open the way out: `absorbBadDebt` with exactly the loss, after which every
+  exit pays in full, rewards included; or `tripBreaker`, after which `emergencyWithdraw` pays each
+  position its stake less its debt and the interest due, and the unpaid rewards are given up. None of
+  this was seen inside the eight years. Tested in `test/deep/LongTailExits.t.sol` and `test/deep/TwinReplays.t.sol`.
+- **After an external loss and a cancelled emergency, the last full exit can be refused for a dust.**
+  If BZPX leave the custody by no path of this contract, and an emergency is declared and then
+  cancelled, the last position that withdraws everything can be refused for less than 1e10 wei
+  (0.00000001 BZPX). Withdrawing slightly less succeeds. Seen once in the 16,866 transactions of the
+  bytecode differential, never in the 83,188 that followed, and once in a later campaign. No test in
+  this repository pins it yet.
+- **If BZPX transfers stop, debt cannot be repaid and its interest runs until an emergency is
+  declared.** `deposit`, `repay` and `fundEmission` refuse with `Staking__TransferFailed`.
+  `claimRewards` and `withdraw` go through: what they owe is set aside for the wallet to the wei.
+  Once transfers work again `claimRewards` pays it, also to a wallet with nothing staked any more. It
+  pays what fits in the wallet under the token's limit; the rest stays set aside until the wallet has
+  room and claims again. While an emergency is active it is `emergencyWithdraw` that pays it, and that
+  closes the position. The guardian's
+  `declareEmergency` stops the interest. Tested on the live token in `test/fork/BzpxFrozenAndTranches.fork.t.sol`.
 
 ## Out of scope
 

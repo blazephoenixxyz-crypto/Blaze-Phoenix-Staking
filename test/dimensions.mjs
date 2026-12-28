@@ -10,7 +10,7 @@
 //  non-standard ways (ERC20 boundary).
 // ════════════════════════════════════════════════════════════════════════════════════════
 import { compileAll } from './compile.mjs';
-import { Chain, E18 } from './lib.mjs';
+import { Chain, E18, UNCAPPED, heldByCustody, parkedOf } from './lib.mjs';
 import { ethers } from 'ethers';
 
 const DAY = 86400n, YEAR = 365n * DAY, MAX_UINT = (1n << 256n) - 1n;
@@ -30,7 +30,7 @@ async function world({ token = 'Token', fund = true } = {}) {
   const users = [];
   for (let i = 0; i < 6; i++) users.push(await chain.fund('u' + i, '0x' + (20 + i).toString(16).padStart(2, '0').repeat(32)));
   const tk = await chain.deploy(art[token], admin);
-  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex]);
+  const st = await chain.deploy(art.Staking, admin, [tk.addr.toString(), treasury.hex, UNCAPPED]);
   for (const u of [admin, ...users]) {
     await tk.send(admin, 'mint', [u.hex, E18(500_000_000)]);
     await tk.send(u, 'approve', [st.addr.toString(), MAX_UINT]);
@@ -89,9 +89,16 @@ console.log('\n── D3 :: liveness — can the protocol be frozen or deadlocke
   // L3 — sweep budgets stay bounded no matter how crowded the registries get
   const w = await world();
   const { chain, staking, users } = w;
-  for (const u of users) await staking.send(u, 'deposit', [E18(1_000), 90]);
+  for (const u of users) await staking.send(u, 'deposit', [E18(2_000), 90]);
   chain.mine(11);
-  for (let i = 1; i < users.length; i++) await staking.send(users[i], 'borrow', [1n]);
+  let dust = true;
+  for (let i = 1; i < users.length; i++) {
+    const b = await staking.send(users[i], 'borrow', [E18(1_000)]);
+    const p = await staking.send(users[i], 'repay', [E18(1_000) - 1n]);   // 1 wei of debt left
+    dust = dust && b.ok && p.ok && BigInt((await staking.call('getUserInfo', [users[i].hex]))[1]) === 1n;
+  }
+  const crowd = BigInt(await staking.call('activeBorrowerCount'));
+  check(dust && crowd === BigInt(users.length - 1), 'D3/L3: setup, everyone but one is a borrower of 1 wei', `${crowd} registered, dust=${dust}`);
   chain.warp(500n * DAY); chain.mine(11);                       // every lock lapsed, long gap
   const mb = BigInt(await staking.call('maintenanceBudget')), lb = BigInt(await staking.call('lockSweepBudget'));
   console.log(`     ${await staking.call('activeBorrowerCount')} borrowers / ${await staking.call('activeLockerCount')} lockers → budgets ${mb} and ${lb}`);
@@ -121,7 +128,7 @@ console.log('\n── D4 :: access — can privilege drain the contract? ──�
 {
   const w = await world();
   const { chain, token, staking, admin, treasury, guardian, users } = w;
-  await staking.send(users[0], 'deposit', [E18(20_000_000), 365]);
+  await staking.send(users[0], 'deposit', [await staking.call('MAX_STAKE_PER_WALLET'), 365]);
   await staking.send(users[1], 'deposit', [E18(10_000_000), 365]); chain.mine(11);
   const inf = await staking.call('getUserInfo', [users[1].hex]);
   await staking.send(users[1], 'borrow', [BigInt(inf[3])]);
@@ -233,7 +240,7 @@ console.log('\n── D6 :: asset boundary — what if BZPX is not a well-behave
   await token.send(users[0], 'setFee', [100]);                 // 1% fee on every transfer
   const dep = await staking.send(users[0], 'deposit', [E18(1_000_000), 90]);
   const staked = BigInt((await staking.call('getUserInfo', [users[0].hex]))[0]);
-  const held = BigInt(await token.call('balanceOf', [staking.addr.toString()]));
+  const held = await heldByCustody(chain, art, token, staking);
   const owed = BigInt(await staking.call('owed'));
   const sol = await staking.call('isSolvent');
   console.log(`     1% fee-on-transfer: deposit ${dep.ok ? 'ok' : dep.revert}; ledger credits ${fmt(staked)}, contract holds ${fmt(held)}`);
@@ -242,21 +249,27 @@ console.log('\n── D6 :: asset boundary — what if BZPX is not a well-behave
         `deposit was accepted while the contract received ${fmt(held)} against a credited ${fmt(staked)} — the shortfall is real`);
 }
 {
-  // E3 — a refused payout must revert the whole claim, never silently zero the entitlement
+  // E3 — a refused payout must never silently zero the entitlement. Since E2 (stk-1221) the
+  //      claim completes and custody parks what the token refused in the receiver's name.
   const w = await world({ token: 'BlacklistToken' });
   const { chain, token, staking, users } = w;
   await staking.send(users[0], 'deposit', [E18(1_000_000), 90]);
   chain.warp(60n * DAY); chain.mine(11);
   const pending = BigInt(await staking.call('pendingRewards', [users[0].hex]));
   await token.send(users[1], 'block_', [users[0].hex, true]);
+  const wallet = async () => BigInt(await token.call('balanceOf', [users[0].hex]));
+  const before = await wallet();
   const r = await staking.send(users[0], 'claimRewards', []);
-  const after = BigInt(await staking.call('pendingRewards', [users[0].hex]));
+  const after = BigInt(await staking.call('pendingRewards', [users[0].hex])) + await parkedOf(chain, staking, users[0].hex);
   console.log(`     payout refused → ${r.ok ? 'ok' : r.revert}; entitlement ${fmt(pending)} → ${fmt(after)}`);
-  check(!r.ok, 'D6/E3: a refused payout reverts rather than completing', `claim reported success`);
-  check(after >= pending, 'D6/E3: the entitlement survives the refusal', `it dropped to ${fmt(after)}`);
+  check(r.ok, 'D6/E3: a refused payout is parked rather than reverting the claim', `reverted ${r.revert}`);
+  check(pending > 0n && after >= pending, 'D6/E3: the entitlement survives the refusal', `it dropped to ${fmt(after)}`);
+  check(await wallet() === before, 'D6/E3: the refusing token delivered nothing', 'the wallet moved');
   await token.send(users[1], 'block_', [users[0].hex, false]);
   const r2 = await staking.send(users[0], 'claimRewards', []);
   check(r2.ok, 'D6/E3: the claim goes through once the token relents', `reverted ${r2.revert}`);
+  check(await wallet() - before === after, 'D6/E3: and it delivers the whole entitlement, to the wei',
+        `delivered ${fmt(await wallet() - before)} of ${fmt(after)}`);
 }
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');

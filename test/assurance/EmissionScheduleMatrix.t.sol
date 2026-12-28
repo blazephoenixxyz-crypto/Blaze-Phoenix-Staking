@@ -33,6 +33,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {BlazePhoenixStaking} from "../../src/BlazePhoenixStaking.sol";
 import {Base} from "../BlazePhoenixStaking.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract EmissionScheduleMatrixTest is Base {
     uint256 internal constant START = 1_900_000_000;                   // Base.setUp deploys here
@@ -282,7 +283,7 @@ contract EmissionScheduleMatrixTest is Base {
         vm.prank(admin); staking.fundEmission(TOTAL);
         assertEq(staking.totalEmissionFunded(), TOTAL);
         assertEq(staking.rewardReserve(), TOTAL);
-        assertEq(token.balanceOf(address(staking)), TOTAL, "the tokens arrived");
+        assertEq(Pot.held(staking), TOTAL, "the tokens arrived");
     }
 
     function test_FundEmissionRefusesTotalRewardsPlusOneWei() public {
@@ -357,14 +358,18 @@ contract EmissionScheduleMatrixTest is Base {
     }
 
     /// @dev A lone position of `amount`, normalised to 1.00x at its 90-day unlock, then left alone to
-    ///      the close. Returns what the window [unlock, T] delivered at weight `amount`.
+    ///      the close. Under 1,000 BZPX it is what an exit at the unlock leaves: no deposit is smaller. Returns what the window [unlock, T] delivered at weight `amount`.
     function _deliveredAfterUnlock(uint256 amount) internal returns (uint256) {
         vm.prank(admin); staking.fundEmission(TOTAL);
-        vm.prank(alice); staking.deposit(amount, 90);
+        vm.prank(alice); staking.deposit(amount < 1_000e18 ? 1_000e18 : amount, 90);
         (, uint256 unlock,,) = staking.lockInfoOf(alice);
         assertEq(unlock, START + 90 days, "fixture: the window opens 90 days in");
         _normaliseAtUnlock(alice);
-        assertEq(staking.totalBoostedEffective(), amount, "fixture: the weight is the stake at 1.00x");
+        if (amount < 1_000e18) {
+            vm.roll(vm.getBlockNumber() + 11);
+            vm.prank(alice); staking.withdraw(1_000e18 - amount);
+        }
+        assertEq(staking.totalBoostedEffective(), amount, "setup: the weight is the stake at 1.00x");
         uint256 d0 = staking.totalRewardDistributed();
         _claimAtTheClose(alice);
         return staking.totalRewardDistributed() - d0;
@@ -450,7 +455,7 @@ contract EmissionScheduleMatrixTest is Base {
 }
 
 // =============================================================================================
-//  INVARIANT — warps, deposits (dust to whale), claims, lock pokes and partial fundings, no debt.
+//  INVARIANT — warps, deposits (minimum to whale), collective exits to dust, claims, lock pokes and partial fundings, no debt.
 //  With no debt no pure yield exists, so `totalRewardDistributed` carries emission only (with
 //  borrowers it also carries pure yield) and the emission book reads:
 //    totalRewardDistributed <= emittedAt(min(now, emissionEnd)) <= TOTAL_REWARDS
@@ -462,6 +467,10 @@ contract EmissionScheduleHandler is Test {
     address internal immutable admin;
     address internal immutable keeper;
     address[3] internal actors;
+    uint256 public accepted;                                         // deposits that landed
+    uint256 public dustWindows;                                      // windows settled at 0 < weight < MIN_EMISSION_WEIGHT
+    uint256 public misdamped;                                        // of those, not paid schedule * weight / MIN_EMISSION_WEIGHT
+    uint256 public wrongRefusals;                                    // a deposit under the minimum: accepted, or another error
     uint256 internal constant TOTAL = 135_000_000e18;
 
     constructor(BlazePhoenixStaking staking_, address admin_, address keeper_, address a, address b, address c) {
@@ -475,29 +484,70 @@ contract EmissionScheduleHandler is Test {
         vm.roll(block.number + 1);
     }
 
-    function deposit(uint256 who, uint256 amount, uint256 lockDays) external {
+    /// @dev Books a window settled in dust. Counters, because the campaign swallows a failed assert in here.
+    modifier settles() {
+        uint256 w = staking.totalBoostedEffective();
+        uint256 last = staking.lastRewardTime();
+        uint256 reserve = staking.rewardReserve();
+        uint256 paid = staking.totalRewardDistributed();
+        _;
+        if (w != 0 && w < 1_000e18 && reserve != 0 && staking.lastRewardTime() > last) {
+            uint256 due = (staking.emittedAt(block.timestamp) - staking.emittedAt(last)) * w / 1_000e18;
+            ++dustWindows;
+            if (staking.totalRewardDistributed() - paid != (due < reserve ? due : reserve)) ++misdamped;
+        }
+    }
+
+    function deposit(uint256 who, uint256 amount, uint256 lockDays) external settles {
         address a = actors[who % 3];
         uint256 avail = staking.maxLockDaysAvailable();
         if (avail < 90) return;                                      // the programme has closed for new locks
-        lockDays = bound(lockDays, 90, avail);
-        amount = bound(amount, 1, 1_000_000e18);                     // from dust (throttled) to whale
+        // one lock in sixteen may be long, the others are short, so that the whole pool can leave inside the programme
+        lockDays = lockDays % 16 != 0 ? 90 + (lockDays >> 4) % (avail < 120 ? avail - 89 : 31) : bound(lockDays, 90, avail);
+        vm.prank(a);
+        try staking.deposit(amount % 1_000e18, lockDays) { ++wrongRefusals; }
+        catch (bytes memory why) { if (bytes4(why) != BlazePhoenixStaking.Staking__BelowMinimum.selector) ++wrongRefusals; }
+        amount = bound(amount, 1_000e18, 1_000_000e18);              // from the minimum to whale
         (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(a);
-        if (staked + amount > 30_000_000e18) return;                 // MAX_STAKE_PER_WALLET
+        if (staked + amount > 15_000_000e18) return;                 // MAX_STAKE_PER_WALLET
         vm.prank(a); staking.deposit(amount, lockDays);
+        ++accepted;
     }
 
-    function claim(uint256 who) external {
+    function claim(uint256 who) external settles {
         vm.prank(actors[who % 3]); staking.claimRewards();
     }
 
-    function poke(uint256 who) external {
+    function poke(uint256 who) external settles {
         address a = actors[who % 3];
         (uint256 lockDays, uint256 unlock,,) = staking.lockInfoOf(a);
         if (lockDays == 0 || block.timestamp < unlock) return;
         vm.prank(keeper); staking.pokeExpiredLock(a);
     }
 
-    function fund(uint256 amount) external {
+    /// @dev Everybody leaves at the last unlock, one wallet all but `left`. No deposit is under
+    ///      MIN_EMISSION_WEIGHT and the throttle reads the total weight, so only this takes the pool to dust.
+    function leaveDust(uint256 who, uint256 left) external {
+        if (staking.totalBoostedEffective() < 1_000e18) return;      // empty, or dust already
+        uint256 last = block.timestamp;
+        for (uint256 i; i < 3; ++i) {
+            (uint256 lockDays, uint256 unlock,,) = staking.lockInfoOf(actors[i]);
+            if (lockDays != 0 && unlock > last) last = unlock;
+        }
+        if (last > block.timestamp + 120 days) return;               // a long lock: the programme is not spent waiting
+        vm.warp(last);
+        vm.roll(block.number + 11);
+        left = 1 + left % (1_000e18 - 1);
+        for (uint256 i; i < 3; ++i) {
+            address a = actors[(who % 3 + i) % 3];
+            (uint256 staked,,,,,,,,,,,,,) = staking.getUserInfo(a);
+            if (staked <= left) continue;
+            vm.prank(a); staking.withdraw(staked - left);
+            left = 0;                                                // the others leave nothing
+        }
+    }
+
+    function fund(uint256 amount) external settles {
         uint256 room = TOTAL - staking.totalEmissionFunded();
         if (room == 0) return;
         amount = bound(amount, 1, room < 20_000_000e18 ? room : 20_000_000e18);   // partial tranches
@@ -522,6 +572,40 @@ contract EmissionScheduleInvariantTest is Base {
         uint256 scheduled = staking.emittedAt(block.timestamp < end ? block.timestamp : end);
         assertLe(staking.totalRewardDistributed(), scheduled, "distributed <= scheduled");
         assertLe(scheduled, TOTAL, "scheduled <= TOTAL_REWARDS");
+        assertEq(handler.misdamped(), 0, "a dust window was not paid schedule * weight / MIN_EMISSION_WEIGHT");
+        assertEq(handler.wrongRefusals(), 0, "a deposit under the minimum was not refused as such");
+    }
+
+    function afterInvariant() public view {
+        assertGt(handler.accepted(), 0, "vacuous run: no deposit landed");
+    }
+
+    /// The campaign's own actions, drawn from fixed seeds: they reach the dust windows the invariants
+    /// price. Every one follows an exit: the pool opens empty and no deposit is dust.
+    function test_TheHandlerSettlesDustWindowsLeftByExits() public {
+        uint256 deposits;
+        uint256 windows;
+        for (uint256 seed; seed < 8; ++seed) {
+            setUp();                                                 // a fresh programme
+            for (uint256 i; i < 250; ++i) {
+                uint256 r = uint256(keccak256(abi.encode(seed, i)));
+                uint256 x = uint256(keccak256(abi.encode(r)));
+                uint256 act = r % 6;
+                if (act == 0) handler.warp(x);
+                else if (act == 1) handler.deposit(r >> 8, x, r >> 16);
+                else if (act == 2) handler.claim(r >> 8);
+                else if (act == 3) handler.poke(r >> 8);
+                else if (act == 4) handler.leaveDust(r >> 8, x);
+                else handler.fund(x);
+            }
+            deposits += handler.accepted();
+            windows += handler.dustWindows();
+            assertEq(handler.misdamped(), 0, "a dust window was not paid schedule * weight / MIN_EMISSION_WEIGHT");
+            assertEq(handler.wrongRefusals(), 0, "a deposit under the minimum was not refused as such");
+        }
+        emit log_named_uint("deposits accepted", deposits);
+        emit log_named_uint("dust windows settled", windows);
+        assertGt(windows, 0, "vacuous: no window was settled in dust");
     }
 
     function invariant_ReservePlusDistributedIsAlwaysWhatWasFunded() public view {

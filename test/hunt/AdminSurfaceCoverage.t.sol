@@ -36,10 +36,9 @@ contract AdminSurfaceCoverageTest is Base {
     function _seed(uint256 emptyPoolFor) internal {
         vm.prank(admin);
         staking.fundEmission(135_000_000e18);
-        // O construtor concede DEFAULT_ADMIN_ROLE + ROLE_ADMIN ao deployer, mas
-        // NUNCA concede GUARDIAN a ninguem: pause() e declareEmergency() ficam
-        // inalcancaveis ate uma tx separada o conceder (o Deploy.s.sol lembra-o
-        // por console2.log, que e um aviso, nao um passo garantido).
+        // The constructor gives the deployer DEFAULT_ADMIN_ROLE and ROLE_ADMIN and names no guardian:
+        // pause() and declareEmergency() answer nobody until a transaction of its own grants the role
+        // (script/Deploy.s.sol grants it in the run that creates the contract, which moves no BZPX).
         vm.prank(admin);
         staking.grantRole(keccak256("GUARDIAN_ROLE"), keeper);
         vm.warp(vm.getBlockTimestamp() + emptyPoolFor);

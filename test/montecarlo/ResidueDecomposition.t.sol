@@ -2,22 +2,23 @@
 pragma solidity 0.8.28;
 
 // =============================================================================
-//  RESIDUE DECOMPOSITION — replays one pre-registered Monte Carlo case (docs/MONTE_CARLO.md)
-//  with the same keccak chain and the same actions, and accounts, wei by wei, for the two
-//  quantities the campaign reports as distributions but does not explain:
+//  RESIDUE DECOMPOSITION — two books built by hand to the shape of two pre-registered Monte Carlo
+//  cases (docs/MONTE_CARLO.md), run on the walk's own set-up, ghosts and exits, that account,
+//  wei by wei, for the two quantities the campaign reports as distributions but does not explain:
 //
 //    R    = totalRewardDistributed - totalRewardsPaid - sum_i pendingRewards(i)   (the "residue")
 //    diff = |backing + badDebt + loss - (netPrincipal + reserves + (distributed - paid) + donated)|
 //           inside a breached emergency (MC-CONSERVE, amendment A3)
 //
-//  The ghosts are read only through views, so the trajectory is the one the campaign ran
-//  (the (k, j, i) coordinates and the R / S lines are the same). Every term of a decomposition
-//  is rebuilt on its own path (quotes before the exit, balances, the hatch's own reserve moves,
-//  and a settle preview), never from R or diff themselves.
+//  Neither book is a replay: the draws have changed since the campaign, and each test says which
+//  walks were searched for its shape without finding it. The ghosts are read only through views.
+//  Every term of a decomposition is rebuilt on its own path (quotes before the exit, balances, the
+//  hatch's own reserve moves, and a settle preview), never from R or diff themselves.
 // =============================================================================
 
 import {console2} from "forge-std/Test.sol";
 import {MonteCarloWalkTest} from "./MonteCarloWalk.t.sol";
+import {Pot} from "../Pot.sol";
 
 contract ResidueDecompositionTest is MonteCarloWalkTest {
     /// What a settle would do, read inside a snapshot that is reverted before anything else runs.
@@ -66,18 +67,18 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
 
     function _act(uint256 a) internal override returns (bool ok) {
         if (a != 15) return super._act(a);
-        ExitPre memory e = _exitPre();
+        ExitPre memory e = _exitPre(_peekActor());
         ok = super._act(a);
         if (settled == e.settledB) return ok;   // the exit reverted: its preview is dropped
         _exitPost(e);
     }
 
-    function _exitPre() internal returns (ExitPre memory e) {
-        e.who = _peekActor();
+    function _exitPre(address who) internal returns (ExitPre memory e) {
+        e.who = who;
         (e.st, e.db,,,,, e.pr, e.py,,,,,,) = staking.getUserInfo(e.who);
         e.tsB = staking.totalStaked();
         e.tdB = staking.totalDebt();
-        e.pot = token.balanceOf(address(staking));
+        e.pot = Pot.held(staking);
         e.balB = token.balanceOf(e.who);
         e.settledB = settled;
         if (staking.emergencyMode()) {
@@ -124,7 +125,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
     function _settleQuote(address[] memory who) internal returns (Quote memory q) {
         uint256 snap = vm.snapshotState();
         uint256 owedNow = staking.owed();
-        if (token.balanceOf(address(staking)) < owedNow) deal(address(token), address(staking), owedNow);
+        if (Pot.held(staking) < owedNow) token.mint(Pot.cell(staking), owedNow - Pot.held(staking));
         vm.prank(admin); try staking.cancelEmergency() {} catch {}
         vm.prank(admin); try staking.unpause() {} catch {}
         // the claim settles the open window too; an emergency keeps lastRewardTime at now, so the
@@ -159,17 +160,6 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         return (a * b) / c;   // the operands are below 2^128, no phantom overflow here
     }
 
-    function _runTo(uint256 k, uint256 j, uint256 stop) internal {
-        curK = k; curJ = j;
-        _fresh(k, j);
-        for (uint256 i = 0; i <= stop; i++) {
-            curI = i;
-            uint256 a = _rnd() % NACT;
-            _act(a);
-            _check(k, j, i, a);
-        }
-    }
-
     function _sumPending() internal view returns (uint256 e, uint256 p) {
         for (uint256 a = 0; a < nActors; a++) {
             e += _pending(actors[a]);
@@ -179,7 +169,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
     }
 
     function _diffNow() internal view returns (uint256 diff, bool lhsHigh) {
-        uint256 lhs = token.balanceOf(address(staking)) + staking.totalBadDebt() + lossInjected;
+        uint256 lhs = Pot.held(staking) + staking.totalBadDebt() + lossInjected;
         uint256 staked = staking.totalStaked();
         uint256 debt = staking.totalDebt();
         uint256 netP = staked >= debt ? staked - debt : 0;
@@ -190,15 +180,45 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         lhsHigh = lhs > rhs;
     }
 
-    /// The maximiser of R in docs/MONTE_CARLO.md: (k=6, j=10, i=144), R = 54,901,398,773,243,618,847,130,956 on
-    /// the 90M schedule (tree 541b97b). On the 135M schedule the same coordinates are replayed and R is
-    /// taken apart by relations between measured quantities, not against a replayed literal.
-    /// One emergency exit (i=144) inside a breached emergency, paid in full, and one holder left.
+    /// The shape of the campaign's maximiser of R in docs/MONTE_CARLO.md, (k=6, j=10, i=144), built
+    /// step by step. The campaign drew stakes up to 30M; at MAX_STAKE_PER_WALLET = 15M the same
+    /// coordinates draw another walk. So the book is made, not found: two stakers
+    /// with locks that lapse, a third whose interest pays them pure yield, a loss, the breaker,
+    /// one exit paid in full and one holder left.
     /// R = the exiter's forfeited emission + the live holder's pure yield + the live holder's
     /// stale-weight excess (emission and pure) + a rest below DUST, not decomposed further.
     /// Pins `_settleEmission` through the hatch's own move to `rewardReserve` and the preview's.
-    function test_RD_residue_6_10_144_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess() public {
-        _runTo(6, 10, 144);
+    function test_RD_residue_isTheForfeitOfOneEmergencyExitPlusTheLiveHolderPureYieldAndStaleExcess() public {
+        _fresh(6, 10);
+        assertEq(nActors, 3, "three stakers drawn");
+        (address out, address stays, address borrower) = (actors[0], actors[1], actors[2]);
+        vm.prank(out);      staking.deposit(9_000_000e18, 365);
+        vm.prank(stays);    staking.deposit(7_000_000e18, 365);
+        vm.prank(borrower); staking.deposit(5_000_000e18, 90);
+        _pass(1 days);
+        vm.prank(borrower); staking.borrow(2_000_000e18);
+        _pass(100 days);
+        vm.prank(borrower); staking.repay(type(uint256).max);
+        _pass(10 minutes);                           // past the flash-loan guard the full repayment rearms
+        (uint256 left,,,,,,,,,,,,,) = staking.getUserInfo(borrower);   // the interest came out of the stake
+        vm.prank(borrower); staking.withdraw(left);
+        vm.prank(out); staking.claimRewards();       // the exiter keeps no pure yield; both keep a lock
+        _pass(400 days);                             // past both locks: the window carries stale weight
+        _lose(1_000e18);
+        vm.prank(stays); staking.tripBreaker();
+        ExitPre memory e = _exitPre(out);
+        vm.prank(out); staking.emergencyWithdraw();
+        _exitPost(e);
+        _residueIsTheForfeit();
+    }
+
+    function _pass(uint256 dt) internal {
+        vm.warp(vm.getBlockTimestamp() + dt);
+        vm.roll(vm.getBlockNumber() + 1 + dt / 12);
+    }
+    function _lose(uint256 cut) internal { Pot.lose(staking, cut); lossInjected += cut; }
+
+    function _residueIsTheForfeit() internal {
         (uint256 sumE, uint256 sumP) = _sumPending();
         int256 R = int256(staking.totalRewardDistributed()) - int256(staking.totalRewardsPaid()) - int256(sumE);
         (Quote memory L, uint256 holders) = _liveQuote();
@@ -214,9 +234,8 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         uint256 explained = forfeitEmission + forfeitPure + sumP + L.distDown;
         console2.log("R - explained (abs, R above)", uint256(R) > explained ? uint256(R) - explained : explained - uint256(R), uint256(R) >= explained);
 
-        // the replay of the campaign's case on the 135M schedule: the same shape of book
-        assertGt(R, int256(DUST), "R of (6,10,144) is a real residue on the 135M schedule");
-        assertEq(nActors, 3, "three stakers drawn");
+        // the shape of the campaign's case, on the 135M schedule
+        assertGt(R, int256(DUST), "R is a real residue on the 135M schedule");
         assertEq(nExits, 1, "one emergency exit");
         assertGt(lossInjected, 0, "a breached emergency: the injected loss stands");
         assertEq(nHaircutExits + underwaterExits, 0, "the exit was above water and the pot covered eCorr: paid in full");
@@ -248,13 +267,32 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         assertGe(staking.owed(), uint256(R), "owed() reads high by R: counted with no position to claim it");
     }
 
-    /// The maximiser of MC-CONSERVE in docs/MONTE_CARLO.md: (k=0, j=21, i=141).
-    /// Six stakers drawn, one exit inside a breached emergency: the loss was injected before the
+    /// A constructed book, not a replay: it does not rely on any draw of the walk. It is the
+    /// shape of the campaign's maximiser of MC-CONSERVE in docs/MONTE_CARLO.md, (k=0, j=21, i=141),
+    /// which this file later replayed at (7,2,156); with
+    /// deposits and borrows from 1,000 BZPX up those coordinates draw another walk.
+    /// Two stakers, one exit inside a breached emergency: the loss was injected before the
     /// emergency opened, so the exit found the backing the emergency opened with, paid its scaled
     /// share of it and left the rest in the pot, while the book debited the whole net equity.
     /// diff is the H-05 haircut of that exit, payout - mulDiv(payout, pot, eCorr), wei for wei.
-    function test_RD_conserveDiff_0_21_141_isTheHaircutOfOneExitAgainstABreachedPot() public {
-        _runTo(0, 21, 141);
+    /// By hand: 8M each, a pot of 4M against an equity of 16M, so the exit is paid 8M * 4 / 16 = 2M
+    /// and the haircut is 6M, whichever of the two leaves.
+    function test_RD_conserveDiff_constructedBook_isTheHaircutOfOneExitAgainstABreachedPot() public {
+        _fresh(7, 2);
+        assertEq(nActors, 2, "two stakers drawn");
+        assertEq(staking.totalStaked(), 0, "setup: the book opens empty");
+        vm.prank(actors[0]); staking.deposit(8_000_000e18, 365);
+        vm.prank(actors[1]); staking.deposit(8_000_000e18, 365);
+        _pass(1 days);
+        _lose(Pot.held(staking) - 4_000_000e18);
+        assertTrue(_act(12), "setup: the breaker opened the emergency");
+        assertTrue(_act(15), "setup: the exit went through");
+        (uint256 d,) = _diffNow();
+        assertEq(d, 6_000_000e18, "MC-CONSERVE diff is the haircut worked by hand");
+        _diffIsTheHaircut();
+    }
+
+    function _diffIsTheHaircut() internal {
         (uint256 diff, bool lhsHigh) = _diffNow();
         console2.log("diff lhsHigh", diff, lhsHigh);
         console2.log("exits haircutExits underwater", nExits, nHaircutExits, underwaterExits);
@@ -263,9 +301,7 @@ contract ResidueDecompositionTest is MonteCarloWalkTest {
         console2.log("potAtExit lossInjected backingAtEmg", potSum, lossInjected, backingAtEmergency);
         console2.log("owed backing badDebt", staking.owed(), staking.backing(), staking.totalBadDebt());
 
-        assertEq(diff, 23775701658628813887160763, "MC-CONSERVE diff of (0,21,141) as the campaign logged it");
         assertTrue(lhsHigh, "the pot (with the loss ghost) reads above the book: the book debited more than it paid");
-        assertEq(nActors, 6, "six stakers drawn");
         assertEq(nExits, 1, "one exit");
         assertEq(nHaircutExits, 1, "the one exit was scaled: pot < eCorr");
         assertEq(underwaterExits, 0, "the exit was above water");

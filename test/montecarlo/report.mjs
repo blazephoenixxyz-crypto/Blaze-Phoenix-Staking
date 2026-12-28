@@ -10,7 +10,7 @@ import { execSync } from "node:child_process";
 const logs = process.argv.slice(2);
 if (logs.length === 0) { console.error("usage: report.mjs <forge -vv log>..."); process.exit(2); }
 
-const S = [], R = [], Q = [], F = []; let total = 0, fails = 0;
+const S = [], R = [], Q = [], F = []; let total = 0, fails = 0, dustWindows = 0, exitWindows = 0;
 const bounds = new Set();   // MC_ACTIONS of each log: the replay line below names one bound
 for (const f of logs) {
   let qRun = Q.length;   // each T line closes one run; check its bound on its own
@@ -22,6 +22,7 @@ for (const f of logs) {
     else if (c[0] === "R") R.push({ k: +c[1], j: +c[2], i: +c[3], r: BigInt(c[4]) });
     else if (c[0] === "Q") Q.push({ k: +c[1], j: +c[2], seed: c[3], n: +c[4], settled: +c[5], maxDiff: BigInt(c[6]), maxDiffAt: +c[7], maxD: BigInt(c[8]), maxDAt: +c[9], bit1: +c[10], maxR: BigInt(c[11]), maxRAt: +c[12], minR: BigInt(c[13]), loss: BigInt(c[14]), emg: +c[15], span: +c[16] });
     else if (c[0] === "F") F.push(line);
+    else if (c[0] === "W") { dustWindows += +c[1]; exitWindows += +c[2]; }
     else if (c[0] === "T") {
       total += +c[1]; fails += +c[2];
       const n = Q.length - qRun, a = +c[1];
@@ -54,6 +55,9 @@ const seqs = Q.length, emg = Q.filter(q => q.emg).length, loss = Q.filter(q => q
 const batches = [...new Set(Q.map(q => q.k))].sort((a, b) => a - b);
 const perBatch = Math.max(...batches.map(k => Q.filter(q => q.k === k).length), ...Q.map(q => q.j + 1));   // MC_SEQS of the run; a filtered replay still reaches its j
 const actionsPer = [...bounds][0];                                                 // MC_ACTIONS of the run, one per log (checked above)
+// Coverage of the whole campaign: one batch may draw no window over the dust of a collective exit, 16 may not.
+// The size is the one the walk itself asks for; a shorter campaign asserts no coverage.
+if (batches.length >= 16 && perBatch >= 24 && actionsPer >= 160 && !(exitWindows > 0)) { console.error("vacuous campaign: no window was settled over the dust of a collective exit in any batch"); process.exit(1); }
 const actors = dist(Q, "n"), spans = dist(Q, "span");
 const settledTotal = Q.reduce((a, q) => a + q.settled, 0);
 const seedsTable = batches.map(k => {
@@ -77,6 +81,7 @@ Logs read: ${logs.map(l => `\`${l.split("/").pop()}\``).join(", ")}. Batches ${b
 | simulated span per sequence (s) | min ${spans.min}, median ${spans.med}, max ${spans.max}; ${span8y} sequences reached the end of the 8-year programme |
 | sequences with a loss event | ${loss} |
 | sequences that opened the emergency | ${emg} |
+| windows settled below the minimum emission weight | ${dustWindows}, of which ${exitWindows} over the dust of a collective exit |
 | actions where bit 0 of auditInvariants was raised (only after an injected loss) | ${bit0} of ${S.length} |
 | actions where bit 1 (soft solvency signal) was raised | ${bit1} of ${S.length} |
 

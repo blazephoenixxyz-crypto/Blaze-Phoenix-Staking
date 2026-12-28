@@ -60,6 +60,7 @@ contract PushReenterToken {
         uint256 al = allowance[f][msg.sender];
         if (al != type(uint256).max) allowance[f][msg.sender] = al - a;
         balanceOf[f] -= a; balanceOf[t] += a;
+        if (t == attacker) _maybeReenter();   // the PUSH: since the custody cells a payment is transferFrom(cell, receiver)
         return true;
     }
 
@@ -105,7 +106,7 @@ contract PushSideReentrancyTest is Test {
         vm.warp(1_900_000_000);
         token = new PushReenterToken();
         vm.prank(admin);
-        staking = new BlazePhoenixStaking(address(token), treasury);
+        staking = new BlazePhoenixStaking(address(token), treasury, type(uint256).max);
         token.setTarget(staking);
 
         for (uint256 i; i < 3; ++i) {
