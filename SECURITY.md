@@ -24,9 +24,19 @@ before any public disclosure.
 ## Scope
 
 In scope: the contracts in this repository (`BlazePhoenixStaking`,
-`BlazePhoenixMathLib`) and their on-chain behaviour. Out of scope: the BZPX token
+`BlazePhoenixCustody`, `BlazePhoenixCell`, `BlazePhoenixMathLib`) and their on-chain behaviour. Out of scope: the BZPX token
 itself, RPC providers, and front-ends — but a vulnerability in how *this
 contract* consumes them is in scope.
+
+**The bug bounty programme closed on 12 December 2026, 23:59 UTC.** Reports
+submitted after the close are not eligible for an award. A report on these
+contracts counts if it was submitted before 1 December 2026, 00:00 UTC, the
+cutoff for the DEX, staking and website phase; eligible reports are assessed,
+and their awards paid, under the published terms below and the shared policy in
+[Blaze-Phoenix-Dex `SECURITY.md`](https://github.com/blazephoenixxyz-crypto/Blaze-Phoenix-Dex/blob/main/SECURITY.md).
+A vulnerability found after the close is still welcome: report it privately as
+described above. It is handled as responsible disclosure, outside the award
+table.
 
 Behaviour that is by design, accepted limits and further out-of-scope classes are
 listed in [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md).
@@ -84,8 +94,8 @@ An independent external audit has not happened yet; it is planned before
 launch. What runs on every push, today, in public CI: the Foundry suite
 (build, tests, EIP-170 size gate) and a real-EVM Node harness of 9 suites.
 Solvency is enforced per-transaction on-chain — every value-moving call proves
-the conservation identity or reverts — and is publicly readable at any time
-via `isSolvent()` or https://blazephoenix.xyz/solvency
+the conservation identity or reverts — and, once the contract is deployed, is
+publicly readable at any time via `isSolvent()` or https://blazephoenix.xyz/solvency
 
 Every confirmed finding is fixed in public, red-first: the finding becomes a
 failing CI test before the fix is written, and each new guard ships with a
@@ -103,14 +113,16 @@ a finding against either protocol is settled on the same terms.
 Three things stated up front, because a researcher deserves to decide with open
 eyes rather than discover the terms after doing the work:
 
-1. **Rewards are paid in BZPX, not in stablecoins or ETH.** The token is not
-   liquid at the time of writing, so the value of an award at the moment it is
-   granted is not something we can promise. What we can promise is the quantity
+1. **Rewards are paid in BZPX, not in stablecoins or ETH.** BZPX is live on
+   Base since 18 December 2026, at
+   `0x2a05f61d75b0ef417b25d321da86a420ae4a6222`, and its price
+   moves, so the value of an award at the moment it is granted is not something
+   we can promise. What we can promise is the quantity
    and the schedule.
-2. **Payouts begin after the 15 January 2027 launch.** Reports are accepted, triaged and
-   acknowledged from now; settlement of awards starts after that date. If that
-   timing does not suit you, waiting is an entirely reasonable choice — the
-   scope is not going anywhere.
+2. **Payouts begin after the launch.** Reports eligible for an
+   award (see Scope) are accepted, triaged and acknowledged; settlement of
+   awards starts after the launch. This is the launch of the protocol, not of
+   the BZPX token, which is already live.
 3. **Severity is our assessment, and we will show our reasoning.** Where we
    disagree with a reporter's rating we will say why in writing rather than
    silently downgrading.
