@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-// E2 at the two doors that pay someone other than a staker's own exit: the keeper bonus of a
-// `liquidate` and the loan of a `borrow`. For both, with the receiver's wallet already at the
+// E2 at the doors that pay a wallet: the keeper bonus of a `liquidate`, the loan of a `borrow`
+// and the stake of an ordinary `withdraw`. For all three, with the receiver's wallet already at the
 // token's cap W:
 //     the call does not revert, delivered + parked[to] after == amount + parked[to] before,
 //     the book moves by the whole amount (the debt is booked, the bonus leaves the book),
@@ -149,5 +149,51 @@ contract FullReceiverDoorsTest is Test {
         assertEq(token.balanceOf(bob), amount - amount / 2, "and leaves on the next claim");
         assertEq(_parkedTotal(), 0, "nothing parked");
         _assertCells();
+    }
+
+    // ── withdraw: the staker's own wallet is full ───────────────────────────────────────────
+    /// The ordinary exit, after the lock, into a wallet with room for `room` of the stake.
+    function _exitWithRoomFor(uint256 room) internal {
+        vm.prank(bob); staking.deposit(STAKE, 90);
+        vm.prank(carol); staking.deposit(STAKE, 90);
+        _roll(91 days);
+        _setWallet(bob, W - room);
+        (uint256 backing0, uint256 staked0) = (staking.backing(), staking.totalStaked());
+        vm.prank(bob); staking.withdraw(STAKE);
+        assertEq(token.balanceOf(bob), W, "the wallet took exactly what it had room for");
+        assertEq(_parked(bob), STAKE - room, "delivered + parked == the stake, to the wei");
+        assertEq(staked0 - staking.totalStaked(), STAKE, "the stake left the book");
+        assertEq(backing0 - staking.backing(), STAKE, "the book moved by the whole stake");
+        _assertCells();
+    }
+
+    function test_WithdrawIntoAFullWalletParksTheStakeAndDeliversItLater() public {
+        _exitWithRoomFor(0);
+
+        vm.prank(bob); staking.claimRewards();                   // still full: nothing moves
+        assertEq(_parked(bob), STAKE, "a claim without room keeps it parked");
+
+        _setWallet(bob, 0);
+        vm.prank(bob); staking.claimRewards();
+        assertEq(token.balanceOf(bob), STAKE, "the stake arrives whole");
+        assertEq(_parkedTotal(), 0, "nothing parked");
+        _assertCells();
+    }
+
+    function test_WithdrawFillsTheRoomAndParksOnlyTheRest() public {
+        uint256 room = STAKE / 4 + 1;
+        _exitWithRoomFor(room);
+
+        _setWallet(bob, 0);
+        vm.prank(bob); staking.claimRewards();
+        assertEq(token.balanceOf(bob), STAKE - room, "the rest arrives whole");
+        assertEq(_parkedTotal(), 0, "nothing parked");
+        _assertCells();
+    }
+
+    /// Control: with room for the whole stake nothing is parked.
+    function test_WithdrawWithRoomForTheWholeStakeParksNothing() public {
+        _exitWithRoomFor(STAKE);
+        assertEq(_parkedTotal(), 0, "nothing parked");
     }
 }
