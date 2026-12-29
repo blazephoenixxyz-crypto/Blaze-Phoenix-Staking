@@ -73,7 +73,7 @@ pull request to one subject.
 
 - A `release` build profile does not exist in this repository; `forge build --sizes` on the
   `default` profile is the measurement.
-- Static analysers in `security.yml` (Slither, Aderyn) run report-only; they are not gates, so they
-  are not on the checklist above.
+- Slither fails the build on a high-impact finding (`security.yml`). Aderyn and Solhint run
+  report-only; they are not gates, so they are not on the checklist above.
 - Halmos specs in `test/formal/` run report-only in CI; a check moves into a gate only after a
   report-only run has measured it discharging cleanly.

@@ -10,8 +10,8 @@ disclosed on 28 July 2026 by **[NetGakarot](https://github.com/NetGakarot)** ("G
 
 ## 1. JS / real-EVM harness — runs anywhere with Node (no Foundry needed)
 
-Executes the contract on a real EVM (`@ethereumjs/vm`), fully offline. This is what was run in the
-cloud sandbox; **77 checks across 18 scenarios pass**.
+Executes the contract on a real EVM (`@ethereumjs/vm`), fully offline. The check count of each
+suite is beside its command.
 
 ```bash
 npm install
@@ -68,7 +68,7 @@ access control; standalone lock extend/expiry; and **solvency holds across a lon
 ## 2. Foundry suite — for Termux / any machine with Foundry
 
 `BlazePhoenixStaking.t.sol` adds **fuzz + invariant** testing (Foundry's strength), which the JS
-harness does not do. It was **not** run in the cloud sandbox (no network there to install Foundry).
+harness does not do.
 
 ```bash
 forge install foundry-rs/forge-std      # once

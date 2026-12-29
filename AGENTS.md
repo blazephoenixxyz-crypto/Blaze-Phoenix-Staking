@@ -8,8 +8,8 @@ machine-readable project context is in [`llms.txt`](llms.txt). When they disagre
 
 The BlazePhoenix staking engine: single-asset staking and lending in Solidity 0.8.28. The
 collateral, the borrowed asset and the reward token are the same token (BZPX), so no price oracle
-exists, and solvency is checked on every value-moving transaction. `src/` holds the contract and its
-math library; `test/` holds the suites. The contract is not deployed yet: never write an address
+exists, and solvency is checked on every value-moving transaction. `src/` holds the contract, its
+custody library, the custody cell and its math library; `test/` holds the suites. The contract is not deployed yet: never write an address
 for it, and do not describe it as live.
 
 ## Commands
@@ -19,8 +19,8 @@ npm ci
 node compile.js        # compile check (viaIR + optimizer)
 ```
 
-Foundry works too (`via_ir = true` in `foundry.toml`). The test suites are the `test/*.mjs` files
-listed in the README's Layout section.
+Foundry works too (`via_ir = true` in `foundry.toml`). The test suites are the Foundry tests
+under `test/` and the `test/*.mjs` files; see `TESTING.md`.
 
 ## Rules
 
