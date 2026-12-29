@@ -338,4 +338,4 @@ leaves a remainder.
 ---
 
 *Security credit for the disclosed findings is recorded in the
-[Hall of Fame](../README.md#-security-hall-of-fame).*
+[Hall of Fame](../README.md#security-hall-of-fame).*

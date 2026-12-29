@@ -24,7 +24,7 @@ before any public disclosure.
 ## Scope
 
 In scope: the contracts in this repository (`BlazePhoenixStaking`,
-`BlazePhoenixMathLib`) and their on-chain behaviour. Out of scope: the BZPX token
+`BlazePhoenixCustody`, `BlazePhoenixCell`, `BlazePhoenixMathLib`) and their on-chain behaviour. Out of scope: the BZPX token
 itself, RPC providers, and front-ends — but a vulnerability in how *this
 contract* consumes them is in scope.
 
@@ -94,8 +94,8 @@ An independent external audit has not happened yet; it is planned before
 launch. What runs on every push, today, in public CI: the Foundry suite
 (build, tests, EIP-170 size gate) and a real-EVM Node harness of 9 suites.
 Solvency is enforced per-transaction on-chain — every value-moving call proves
-the conservation identity or reverts — and is publicly readable at any time
-via `isSolvent()` or https://blazephoenix.xyz/solvency
+the conservation identity or reverts — and, once the contract is deployed, is
+publicly readable at any time via `isSolvent()` or https://blazephoenix.xyz/solvency
 
 Every confirmed finding is fixed in public, red-first: the finding becomes a
 failing CI test before the fix is written, and each new guard ships with a
@@ -113,13 +113,15 @@ a finding against either protocol is settled on the same terms.
 Three things stated up front, because a researcher deserves to decide with open
 eyes rather than discover the terms after doing the work:
 
-1. **Rewards are paid in BZPX, not in stablecoins or ETH.** The token is not
-   liquid at the time of writing, so the value of an award at the moment it is
-   granted is not something we can promise. What we can promise is the quantity
+1. **Rewards are paid in BZPX, not in stablecoins or ETH.** BZPX is live on
+   Base since 18 December 2026, at
+   `0x2a05f61d75b0ef417b25d321da86a420ae4a6222`, and its price
+   moves, so the value of an award at the moment it is granted is not something
+   we can promise. What we can promise is the quantity
    and the schedule.
-2. **Payouts begin after the 15 January 2027 launch.** Reports eligible for an
+2. **Payouts begin after the launch.** Reports eligible for an
    award (see Scope) are accepted, triaged and acknowledged; settlement of
-   awards starts after that date.
+   awards starts after the launch.
 3. **Severity is our assessment, and we will show our reasoning.** Where we
    disagree with a reporter's rating we will say why in writing rather than
    silently downgrading.

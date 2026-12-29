@@ -75,8 +75,9 @@ Each item links to the place where it can be checked. The full list is at [https
 
 **Pre-launch engineering preview.** The staking contract is not deployed yet: its address
 is published at launch, and from then on its solvency is publicly readable (`isSolvent()`, and
-the site's [/solvency](https://blazephoenix.xyz/solvency) page). The BZPX token has
-**no provisioned liquidity and no TGE yet**. This repository is the current source
+the site's [/solvency](https://blazephoenix.xyz/solvency) page). The BZPX token is
+live on Base since 18 December 2026, at `0x2a05f61d75b0ef417b25d321da86a420ae4a6222`; any
+other address is not BZPX. This repository is the current source
 (`VERSION = "4.0.0"`); the design is described in the Technical Whitepaper v2.3, section 25
 (equations E27-E42, invariants INV-23 to INV-31), and where the two differ the source wins. The
 emission design at commit c0366cf is the staking line of the section 20 allocation table in the Technical Whitepaper
@@ -97,14 +98,15 @@ The books are closed on every transaction, not at the end of the quarter.
 The whole protocol is held to a single identity, checked on every value-moving transaction:
 
 ```
-balanceOf(contract) + totalBadDebt + stakedOverdraw
+backing() + totalBadDebt + stakedOverdraw
    ==  (totalStaked − totalDebt)                       // net principal physically held
      +  rewardReserve                                  // unspent emission funding
      +  protocolReserve                                // protocol revenue
      +  (totalRewardDistributed − totalRewardsPaid)    // accrued rewards not yet paid
 ```
 
-The right-hand side is computed by `_owed()`. **Solvency ⇔ `balance ≥ owed`**, read with the same
+`backing()` is the BZPX held in the custody cells for the book, without what is parked for a
+receiver. The right-hand side is computed by `_owed()`. **Solvency ⇔ `balance ≥ owed`**, read with the same
 `1e10` wei allowance (`isSolvent`).
 
 Recorded bad debt is counted in `owed`, never netted out: a loss the protocol reserve could not
@@ -116,8 +118,8 @@ the caller's tokens, capped at the uncovered loss; it pays the caller nothing).
 
 This identity is enforced in two complementary ways:
 
-- **Per-transaction (preventive).** Every value-moving entry-point is wrapped in the `conserves`
-  modifier. It snapshots the real balance and `_owed()` before the body, and afterwards requires
+- **Per-transaction (preventive).** Every value-moving entry-point except `emergencyWithdraw` is
+  wrapped in the `conserves` modifier. It snapshots the real balance and `_owed()` before the body, and afterwards requires
   that the *change* in the real balance equals the *change* in what the protocol owes (within a
   `1e10` wei dust tolerance for rounding). Any transaction that would leak value — i.e. let the
   ledger claim more than the contract holds — **reverts atomically**. No transaction can create
@@ -203,7 +205,7 @@ backlog with `expiredLockScan(offset, limit)` and clear it with `pokeExpiredLock
 **Safety:** `_autoMaintain` is disabled while paused or in emergency, so a borrower who cannot act
 can never be liquidated by someone else's transaction. Each per-borrower step runs through an
 internal self-external call (`maintStep`) wrapped in `try/catch`, so a single position that cannot
-be processed (e.g. a borrower a blacklist-style token refuses to pay) is rolled back and skipped —
+be processed is rolled back and skipped —
 it can **never** DoS the innocent user whose transaction is carrying maintenance. The locker window
 uses the identical discipline (`lockStep` + `try/catch`), and its cursor rotates past a skipped
 position so the sweep picks it back up once the obstruction clears. The permissionless
@@ -221,6 +223,10 @@ There is no liquid staking — **every deposit is a locked commitment** measured
 - A deposit, a top-up or a borrow moves **at least 1,000 BZPX**. `repay` and `withdraw` take
   any amount above zero. With less than 2,000 BZPX of stake there is no borrowing: a borrow from
   zero debt is at most half of the stake.
+- **A full wallet loses nothing.** BZPX limits what one wallet can hold. When a payment would pass
+  that limit, the wallet receives what fits and the rest is kept in its name in custody, where it
+  earns nothing. Once the wallet has room, `claimRewards()` delivers it, and so does any later
+  payment to that wallet.
 - A **decreasing countdown** caps every lock at the days remaining until the emission programme
   closes (`maxLockDaysAvailable()`, 8 years after the emission start), so **no lock can ever
   outlast emission**. The cap is the full 7 years until 2555 days remain (the end of year 1); with, say, 2 years
@@ -387,6 +393,8 @@ forge build                # uses foundry.toml (via_ir = true)
 
 ```
 src/BlazePhoenixStaking.sol   final staking + lending contract  (VERSION "4.0.0")
+src/BlazePhoenixCustody.sol   linked library: holds the BZPX, pays, and parks what a full wallet refuses
+src/BlazePhoenixCell.sol      one custody cell
 src/BlazePhoenixMathLib.sol   512-bit mulDiv + raw token calls   (VERSION "3.0.0-staking")
 
 test/run.mjs      integrity + edge-case suite   (real EVM, offline)
