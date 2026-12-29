@@ -226,7 +226,8 @@ There is no liquid staking — **every deposit is a locked commitment** measured
 - **A full wallet loses nothing.** BZPX limits what one wallet can hold. When a payment would pass
   that limit, the wallet receives what fits and the rest is kept in its name in custody, where it
   earns nothing. As the wallet gains room, each `claimRewards()` delivers what fits, and so does any
-  later payment to that wallet. In an emergency, `emergencyWithdraw()` is the call that delivers it.
+  later payment to that wallet. In an emergency, `emergencyWithdraw()` is the call that delivers it;
+  it also closes any open position and gives up that position's unpaid rewards.
 - A **decreasing countdown** caps every lock at the days remaining until the emission programme
   closes (`maxLockDaysAvailable()`, 8 years after the emission start), so **no lock can ever
   outlast emission**. The cap is the full 7 years until 2555 days remain (the end of year 1); with, say, 2 years
