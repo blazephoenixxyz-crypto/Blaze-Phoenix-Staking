@@ -121,7 +121,8 @@ eyes rather than discover the terms after doing the work:
    and the schedule.
 2. **Payouts begin after the launch.** Reports eligible for an
    award (see Scope) are accepted, triaged and acknowledged; settlement of
-   awards starts after the launch.
+   awards starts after the launch. This is the launch of the protocol, not of
+   the BZPX token, which is already live.
 3. **Severity is our assessment, and we will show our reasoning.** Where we
    disagree with a reporter's rating we will say why in writing rather than
    silently downgrading.
