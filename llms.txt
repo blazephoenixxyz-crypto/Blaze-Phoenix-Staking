@@ -80,7 +80,7 @@ Cumulative emission is a **closed form**: one division, two shifts, three multip
 
 **Is the BZPX token live?** Yes, on Base since 18 December 2026, at `0x2a05f61d75b0ef417b25d321da86a420ae4a6222`. The staking contract is not deployed yet and has no address.
 
-**What if my wallet is at the BZPX holding limit when staking pays me?** Nothing is lost. The wallet receives what fits and the rest is kept in its name in custody, where it earns nothing. As the wallet gains room, each `claimRewards()` delivers what fits. In an emergency, `emergencyWithdraw()` is the call that delivers it; it also closes any open position and gives up that position's unpaid rewards.
+**What if my wallet is at the BZPX holding limit when staking pays me?** The limit does not reduce what you are owed. The wallet receives what fits and the rest is kept in its name in custody, where it earns nothing. As the wallet gains room, each `claimRewards()` delivers what fits. In an emergency, `emergencyWithdraw()` is the call that delivers it; it also closes any open position and gives up that position's unpaid rewards. If the contract holds less than it owes at that moment, the position is paid pro rata to what is held; what custody already keeps for the wallet is paid in full, as far as the wallet has room.
 
 **Who is behind it?** **Fable & Mitra.** Mitra (X: @Sigmacrit) is the human architect, anonymous by design; Fable is the Claude model that co-engineered it. Authorship is provable without identity: a keccak256 fingerprint in the source plus OpenTimestamps Bitcoin-anchored provenance at https://blazephoenix.xyz/provenance/provenance.json
 

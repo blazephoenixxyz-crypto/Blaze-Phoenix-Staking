@@ -223,8 +223,8 @@ There is no liquid staking — **every deposit is a locked commitment** measured
 - A deposit, a top-up or a borrow moves **at least 1,000 BZPX**. `repay` and `withdraw` take
   any amount above zero. With less than 2,000 BZPX of stake there is no borrowing: a borrow from
   zero debt is at most half of the stake.
-- **A full wallet loses nothing.** BZPX limits what one wallet can hold. When a payment would pass
-  that limit, the wallet receives what fits and the rest is kept in its name in custody, where it
+- **A full wallet is still owed everything.** BZPX limits what one wallet can hold. When a payment
+  would pass that limit, the wallet receives what fits and the rest is kept in its name in custody, where it
   earns nothing. As the wallet gains room, each `claimRewards()` delivers what fits, and so does any
   later payment to that wallet. In an emergency, `emergencyWithdraw()` is the call that delivers it;
   it also closes any open position and gives up that position's unpaid rewards.
